@@ -1,5 +1,7 @@
 package cc.serverlist.featured.ui;
 
+import com.mojang.blaze3d.platform.InputConstants;
+
 import cc.serverlist.featured.compat.Compat;
 
 import cc.serverlist.featured.friends.Friends;
@@ -160,12 +162,11 @@ public final class SettingsScreen extends Screen {
         void draw(SettingsScreen s, GuiGraphicsExtractor g, int x, int y, double mx, double my) {
             boolean on = get.getAsBoolean();
             boolean hover = FeaturedScreen.inside(mx, my, x, y, SWITCH_W, SWITCH_H);
-            // Track: a dark rim, filled green when on, with a pixel of shade along its top.
+            // Track: a dark rim, filled green when on.
             g.fill(x, y, x + SWITCH_W, y + SWITCH_H, hover ? WHITE : 0xFF000000);
             int track = on ? SWITCH_ON : 0xFF2A2A2A;
             g.fill(x + 1, y + 1, x + SWITCH_W - 1, y + SWITCH_H - 1, track);
-            g.fill(x + 1, y + 1, x + SWITCH_W - 1, y + 2, FeaturedScreen.shade(track, 0.7f));
-            // Knob: a bevelled stone-grey square, at the right when on.
+                // Knob: a bevelled stone-grey square, at the right when on.
             int kx = on ? x + SWITCH_W - 1 - 10 : x + 1;
             int ky = y + 1;
             g.fill(kx, ky, kx + 10, ky + 10, 0xFFC6C6C6);
@@ -211,7 +212,7 @@ public final class SettingsScreen extends Screen {
         @Override
         boolean click(double mx, int button) {
             int i = values.indexOf(get.get());
-            int step = button == 1 || mx < CONTROL_W / 2.0 ? -1 : 1;
+            int step = button == InputConstants.MOUSE_BUTTON_RIGHT || mx < CONTROL_W / 2.0 ? -1 : 1;
             set.accept(values.get(Math.floorMod(i + step, values.size())));
             return true;
         }
@@ -298,6 +299,13 @@ public final class SettingsScreen extends Screen {
         scroll = Math.min(scroll, maxScroll());
     }
 
+    /** Any, the game's own language, then the languages with the most servers. */
+    private static List<String> languageChoices() {
+        List<String> out = new ArrayList<>(List.of("any", "mine"));
+        out.addAll(cc.serverlist.featured.api.Languages.FILTER);
+        return out;
+    }
+
     private List<Option> optionsFor(Tab t) {
         TelemetryConfig c = Telemetry.config();
         List<Option> out = new ArrayList<>();
@@ -306,6 +314,8 @@ public final class SettingsScreen extends Screen {
                 out.add(new Choice<>("Sort by", () -> switch (Browse.Sort.of(c.sort)) {
                     case TOP -> "Size, momentum and fit, the normal page";
                     case PLAYERS -> "Busiest first, by the raw count";
+                    case HEARTS -> "Most hearted by players first";
+                    case RATING -> "Best rated by players first";
                     case FEWEST -> "Quietest first, for somewhere small";
                     case VERSION_NEW -> "By the newest version each server runs";
                     case VERSION_OLD -> "By the oldest version each accepts";
@@ -313,7 +323,7 @@ public final class SettingsScreen extends Screen {
                     case ADDED -> "Newest on serverlist.cc first";
                     case NAME -> "Alphabetical";
                 }, () -> "Anything but Top turns the page into one grid of every server, in this order.",
-                        List.of(Browse.Sort.values()), s -> s.label, () -> Browse.Sort.of(c.sort), s -> {
+                        Browse.Sort.offered(), s -> s.label, () -> Browse.Sort.of(c.sort), s -> {
                     c.sort = s.id;
                     save();
                 }));
@@ -322,6 +332,20 @@ public final class SettingsScreen extends Screen {
                         () -> "Read from each server's version text. Networks that list a range count for every version from their oldest up; a server that names no version is left out.",
                         List.of(Browse.Version.values()), v -> v.label, () -> Browse.Version.of(c.version), v -> {
                     c.version = v.id;
+                    save();
+                }));
+                out.add(new Choice<>("Language", () -> switch (c.lang == null ? "any" : c.lang) {
+                    case "any" -> "Servers in every language";
+                    case "mine" -> "Only " + cc.serverlist.featured.api.Languages.name(cc.serverlist.featured.api.Languages.mine()) + ", your game's language";
+                    default -> "Only servers played in " + cc.serverlist.featured.api.Languages.name(c.lang);
+                }, () -> "From what the server says about itself, its country domain or the words in its MOTD. "
+                        + "Servers nothing says anything about count as English.",
+                        languageChoices(), v -> switch (v) {
+                    case "any" -> "Any";
+                    case "mine" -> "My language";
+                    default -> cc.serverlist.featured.api.Languages.name(v);
+                }, () -> languageChoices().contains(c.lang) ? c.lang : "any", v -> {
+                    c.lang = v;
                     save();
                 }));
                 out.add(new Toggle("Hide full servers", () -> "At their player limit", () -> null,
@@ -583,12 +607,12 @@ public final class SettingsScreen extends Screen {
         double mx = event.x();
         double my = event.y();
         int button = event.button();
-        if (button != 0 && button != 1) {
+        if (button != InputConstants.MOUSE_BUTTON_LEFT && button != InputConstants.MOUSE_BUTTON_RIGHT) {
             return false;
         }
         int ty = panelTop + 10;
         for (Tab t : Tab.values()) {
-            if (button == 0 && FeaturedScreen.inside(mx, my, sidebarX, ty, SIDEBAR_W, TAB_H)) {
+            if (button == InputConstants.MOUSE_BUTTON_LEFT && FeaturedScreen.inside(mx, my, sidebarX, ty, SIDEBAR_W, TAB_H)) {
                 if (t != tab) {
                     click();
                     tab = t;
@@ -610,7 +634,7 @@ public final class SettingsScreen extends Screen {
             boolean hit = o instanceof Toggle
                     ? FeaturedScreen.inside(mx, my, cx - 6, y, o.controlW() + 6, ROW_H)
                     : FeaturedScreen.inside(mx, my, cx, cy, o.controlW(), o.controlH());
-            if (hit && (button == 0 || o instanceof Choice)) {
+            if (hit && (button == InputConstants.MOUSE_BUTTON_LEFT || o instanceof Choice)) {
                 if (o.click(mx - cx, button)) {
                     click();
                 }

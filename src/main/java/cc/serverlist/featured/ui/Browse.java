@@ -33,6 +33,8 @@ public final class Browse {
     public enum Sort {
         TOP("top", "Top (recommended)"),
         PLAYERS("players", "Most players"),
+        HEARTS("hearts", "Most hearts"),
+        RATING("rating", "Highest rated"),
         FEWEST("fewest", "Fewest players"),
         VERSION_NEW("version_new", "Newest version"),
         VERSION_OLD("version_old", "Oldest version"),
@@ -46,6 +48,15 @@ public final class Browse {
         Sort(String id, String label) {
             this.id = id;
             this.label = label;
+        }
+
+        /** The sorts to offer: all of them, less Rating while no server has one. */
+        public static java.util.List<Sort> offered() {
+            java.util.List<Sort> out = new java.util.ArrayList<>(java.util.List.of(values()));
+            if (!cc.serverlist.featured.api.Social.hasRatings()) {
+                out.remove(RATING);
+            }
+            return out;
         }
 
         public static Sort of(String id) {
@@ -181,7 +192,8 @@ public final class Browse {
 
     /** True when the choices differ from the plain strips: the page becomes the browsing grid. */
     public static boolean active(TelemetryConfig c) {
-        return Sort.of(c.sort) != Sort.TOP || Version.of(c.version) != Version.ANY || c.hideFull || c.hideEmpty;
+        return Sort.of(c.sort) != Sort.TOP || Version.of(c.version) != Version.ANY || c.hideFull || c.hideEmpty
+                || language(c) != null;
     }
 
     /** Whether versions are what the grid is ordered or cut by, so each card should show its own. */
@@ -196,6 +208,15 @@ public final class Browse {
         c.version = Version.ANY.id;
         c.hideFull = false;
         c.hideEmpty = false;
+        c.lang = "any";
+    }
+
+    /** The language the page is cut to, or null for every language. */
+    public static String language(TelemetryConfig c) {
+        if (c.lang == null || "any".equals(c.lang)) {
+            return null;
+        }
+        return "mine".equals(c.lang) ? cc.serverlist.featured.api.Languages.mine() : c.lang;
     }
 
     /** Whether a server passes the filters (not the search text; the page matches that itself). */
@@ -207,6 +228,10 @@ public final class Browse {
             return false;
         }
         if (c.hideEmpty && s.players() <= 0) {
+            return false;
+        }
+        String lang = language(c);
+        if (lang != null && !cc.serverlist.featured.api.Languages.speaks(s, lang)) {
             return false;
         }
         Version v = Version.of(c.version);
@@ -237,6 +262,12 @@ public final class Browse {
             }).thenComparing(byPlayers));
             case RISING -> out.sort(Comparator.comparingDouble((TrackedServer s) -> -growth(s)).thenComparing(byPlayers));
             case ADDED -> out.sort(Comparator.comparingLong(TrackedServer::addedAt).reversed().thenComparing(byPlayers));
+            case HEARTS -> out.sort(Comparator.comparingInt((TrackedServer s) -> {
+                cc.serverlist.featured.api.Social.Counts counts = cc.serverlist.featured.api.Social.of(s);
+                return counts == null ? 1 : -counts.hearts();
+            }).thenComparing(byPlayers));
+            case RATING -> out.sort(Comparator.comparingDouble((TrackedServer s) -> -cc.serverlist.featured.api.Social.rating(s))
+                    .thenComparing(byPlayers));
             case NAME -> out.sort(Comparator.comparing((TrackedServer s) -> s.name().toLowerCase(Locale.ROOT)));
             case TOP -> {
                 // Worked out once per server, not once per comparison.

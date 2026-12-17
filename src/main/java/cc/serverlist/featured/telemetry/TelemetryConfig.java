@@ -57,6 +57,8 @@ public final class TelemetryConfig {
     public String version = "any";
     public boolean hideFull;
     public boolean hideEmpty;
+    /** "any", "mine" (the game's language) or a language code: only servers played in it. */
+    public String lang = "any";
     /** Who sees which server you're on: "friends" or "nobody". */
     public String friendsShow = "friends";
     public boolean friendsOffline;
@@ -121,6 +123,9 @@ public final class TelemetryConfig {
             if (o.has("hideEmpty")) {
                 c.hideEmpty = o.get("hideEmpty").getAsBoolean();
             }
+            if (o.has("lang")) {
+                c.lang = o.get("lang").getAsString();
+            }
             if (o.has("friendsShow")) {
                 c.friendsShow = o.get("friendsShow").getAsString();
             }
@@ -158,6 +163,7 @@ public final class TelemetryConfig {
         o.addProperty("version", version);
         o.addProperty("hideFull", hideFull);
         o.addProperty("hideEmpty", hideEmpty);
+        o.addProperty("lang", lang);
         o.addProperty("friendsShow", friendsShow);
         o.addProperty("friendsOffline", friendsOffline);
         o.addProperty("friendsFrom", friendsFrom);

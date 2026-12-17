@@ -6,8 +6,10 @@ import cc.serverlist.featured.FeaturedClient;
 import cc.serverlist.featured.api.Categories;
 import cc.serverlist.featured.api.Featured;
 import cc.serverlist.featured.api.ServerListApi;
+import cc.serverlist.featured.api.Social;
 import cc.serverlist.featured.api.TrackedServer;
 import cc.serverlist.featured.friends.Friends;
+import cc.serverlist.featured.lobby.Lobby;
 import cc.serverlist.featured.telemetry.Favourites;
 import cc.serverlist.featured.telemetry.RecentServers;
 import cc.serverlist.featured.telemetry.Telemetry;
@@ -69,20 +71,28 @@ import java.util.concurrent.Executors;
  */
 public class FeaturedScreen extends Screen {
     // ---- geometry ------------------------------------------------------
-    private static final int HEADER_H = 32;
-    /** The bar's controls are this tall and sit centred above the separator. */
-    private static final int BAR_CONTROL_H = 20;
-    private static final int BAR_Y = (HEADER_H - 2 - BAR_CONTROL_H) / 2;
+    private static final int HEADER_H = 38;
+    /** The bar's controls are this tall, floating over the page with no bar behind them. */
+    static final int BAR_CONTROL_H = 22;
+    private static final int BAR_Y = 9;
+    /** The genre chips' row, and the carousel arrows on it. */
+    private static final int CHIPS_H = 16;
     private static final float TITLE_SCALE = 1.5f;
     /** The line under the last strip: how many servers there are to browse. */
     private static final int PAGE_FOOTER_H = 26;
     /** The first-open notice about play stats: a band across the foot of the page. */
-    private static final int NOTICE_H = 62;
+    /** The first-open notice: a small card in the bottom-right corner, three buttons wide. */
+    private static final int NOTICE_BTN_W = 68;
+    private static final int NOTICE_PAD = 8;
+    private static final int NOTICE_W = NOTICE_BTN_W * 3 + 4 * 2 + NOTICE_PAD * 2;
+    private static final int NOTICE_H = NOTICE_PAD + 9 + 4 + 20 + 6 + 20 + NOTICE_PAD;
     private static final String PRIVACY_URL = "https://serverlist.cc/privacy";
+    /** Discovery's own Discord server, behind the button left of the gear. */
+    private static final String DISCORD_URL = "https://discord.gg/hpSDrs7sbQ";
     /** Room for the magnifier at the search field's left end and the clear cross at its right. */
     private static final int SEARCH_ICON_W = 22;
     private static final int SEARCH_CLEAR_W = 16;
-    private static final int ROW_TITLE_H = 22;
+    private static final int ROW_TITLE_H = 16;
     private static final int ROW_GAP = 12;
     private static final float ROW_TITLE_SCALE = 1.5f;
     /** How much of the next card shows past the strip's edge, so it reads as scrollable. */
@@ -93,22 +103,24 @@ public class FeaturedScreen extends Screen {
     private static final int ARROW_SPRITE_W = 23;
     private static final int ARROW_SPRITE_H = 13;
     private static final int FOOTER_H = 0;
-    static final int GRID_PAD = 8;
+    static final int GRID_PAD = 6;
     private static final int GAP = 6;
     /**
      * Tiles, Roblox-style: the art at 16:9, the name and the count under it, six to a row where
      * there is room. 68 lets six fit on a 1080p screen at the default GUI scale (480 wide).
      */
-    private static final int TILE_MIN_W = 68;
-    private static final int MAX_COLUMNS = 6;
-    /** Name and count under a tile's art. */
-    private static final int TILE_TEXT_H = 25;
+    private static final int TILE_MIN_W = 92;
+    private static final int MAX_COLUMNS = 5;
+    /** Under a card's art: the icon, name and count, then the footer with its tag. */
+    private static final int CARD_BODY_H = 47;
+    /** The card's footer, inside {@link #CARD_BODY_H}: hairline and one line of tag and counts. */
+    private static final int CARD_FOOT_H = 17;
     /** A tile's full height; follows the width, so it is set in {@link #layout}. */
     private static int CARD_H = 64;
     /** A tile's width this frame, set in {@link #layout}. */
     private static int cardW = TILE_MIN_W;
     /** The compact card: icon, name, count and Join on one band, no art. Recently played uses it. */
-    private static final int COMPACT_H = 30;
+    private static final int COMPACT_H = 32;
     /** A Jump back in card's width: four to the row, set in {@link #layout}. */
     private static int compactW = 100;
     /** The narrowest a Jump back in / Favourites card gets before the row shows fewer. */
@@ -126,6 +138,20 @@ public class FeaturedScreen extends Screen {
     static final int HEADER_BG = 0xFF111113;
     static final int TILE_BG = 0xFF26262B;
     static final int TILE_HOVER = 0xFF303036;
+    // The page's look: see-through dark panels over the game's own blurred background.
+    static final int OVERLAY = 0x80060A08;
+    static final int OVERLAY_EDGE = 0x00060A08;
+    static final int PANEL = 0xCC0C100E;
+    static final int PANEL_HOVER = 0xDD18201C;
+    static final int PANEL_SOLID = 0xFF0C100E;
+    static final int SKELETON = 0x1AFFFFFF;
+    static final int PILL = 0xFFE6EBE7;
+    static final int PILL_TEXT = 0xFF101411;
+    static final int MUTED = 0xFF9AA59E;
+    static final int MUTED_DIM = 0xFF707B74;
+    static final int DOT_GREEN = 0xFF63D46B;
+    static final int HEART = 0xFFFF5F6D;
+    static final int GOLD = 0xFFE8C35A;
     private static final int CARD_PAD = 8;
     /** A card's bottom row sits a little closer to the edge than the side padding, to give the status line room. */
     private static final int CARD_BOTTOM_PAD = 6;
@@ -212,9 +238,9 @@ public class FeaturedScreen extends Screen {
             return new Row(r.id(), Component.literal(r.title()), r.subtitle(), r.servers(), r);
         }
 
-        /** Top servers is a block of two rows of tiles, not a strip, with See all for the rest. */
+        /** Every row is a strip now; Top servers' old two-row block is gone. */
         boolean grid() {
-            return "top".equals(id);
+            return false;
         }
 
         /** Compact cards are a quarter of the row, four across. */
@@ -311,9 +337,9 @@ public class FeaturedScreen extends Screen {
      * {@code pos} say where on the page it was â€” {@code hero}, a strip's id, or {@code search}.
      */
     record Card(TrackedServer server, int x, int y, int w, int h, boolean hero, String row, int pos) {
-        /** The art's height on a tile: 16:9 of its width. */
+        /** The art's height on a card. */
         int artH() {
-            return w * 9 / 16;
+            return artHeightFor(w);
         }
 
         int joinX() {
@@ -392,16 +418,38 @@ public class FeaturedScreen extends Screen {
     private int shownTotal;
     /** The grid is the filtered full list rather than search results (see {@link Browse}). */
     private boolean browsing;
-    /** Top servers' "See all": the grid over every server, most players first, until Back. */
+    /** "See all" or a genre chip: the grid instead of the strips, until Back. */
     private boolean seeAll;
-    /** Top servers' "See all" link as laid out this frame; 0 wide when not drawn. */
-    private int seeAllX, seeAllY, seeAllW;
+    /** Which row See all shows; null for every server (Top servers' See all). */
+    private String seeAllRow;
+
+    /** The page's three views, the tabs at the top left. */
+    enum Tab { DISCOVER, SAVED, RECENT }
+    private Tab tab = Tab.DISCOVER;
+
+    /** Something on the page that does a thing when clicked, as laid out this frame. */
+    private record Link(String action, int x, int y, int w, int h) {
+    }
+    private final List<Link> links = new ArrayList<>();
+
+    /** The carousel: what it shows, where it is (in slots, unbounded) and where it is heading. */
+    private List<Featured.Slot> carousel = List.of();
+    private float carouselPos;
+    private int carouselTarget;
+    private long carouselMovedAt = Util.getMillis();
+    /** The carousel's band as last drawn, page units: x, y, w, h; empty when not drawn. */
+    private final List<Integer> carouselRect = new ArrayList<>();
+    private int carouselTileW = 160, carouselTileH = 76;
+    /** Where the three whole tiles sit; between these and the content's edges, the peeks. */
+    private int carouselL, carouselR;
+    /** The full list behind search couldn't be fetched; search what the page has. */
+    private boolean searchFailed;
+    /** "/" focused the search field; the same key's character must not land in it. */
+    private boolean slashFocus;
     /** The friend heads as laid out this frame, for the hover and the click. */
     private final List<FriendHit> friendHits = new ArrayList<>();
     /** The Add box and a friend's menu, over the strip. */
     private final FriendsPanel friendsPanel = new FriendsPanel(this);
-    /** The grid bar's "Clear filters" link as laid out this frame, for the click; 0 wide when absent. */
-    private int clearFiltersX, clearFiltersY, clearFiltersW;
     private List<Row> rows = List.of();
     /** The server in the hero slot, or null when searching or when the width has no room. */
     private TrackedServer hero;
@@ -415,10 +463,12 @@ public class FeaturedScreen extends Screen {
 
     private EditBox search;
     private Button retryButton;
-    /** Left of the search field while Modrinth has a newer build; see {@link Updater}. */
-    private Button updateButton;
-    private Button settingsButton;
-    private GearButton filterButton;
+    /** Right of the search field while Modrinth has a newer build; see {@link Updater}. */
+    private GearButton updateButton;
+    private GearButton settingsButton;
+    private GearButton discordButton;
+    /** Into the lobby; only on the builds that have one, and not while already in it. */
+    private GearButton lobbyButton;
     private Updater.State shownUpdateState;
     private String shownUpdateLabel;
 
@@ -446,6 +496,12 @@ public class FeaturedScreen extends Screen {
     private int heroH;
     /** The search field's frame; the EditBox sits inside it, between the magnifier and the cross. */
     private int fieldX, fieldW;
+    /** The header, laid out in {@link #layout}: tabs, Esc, the head, the gear. */
+    private int tabsX, tabsW, escX, escW, meXPos, settingsXPos, discordXPos, lobbyXPos, updateX;
+    private final int[] tabX = new int[3];
+    private final int[] tabW = new int[3];
+    /** The update button's width, 0 while it is hidden; the search field gives it room. */
+    private int updateW;
 
     /**
      * True while the player is on a server they joined from this page, so that leaving it
@@ -478,27 +534,28 @@ public class FeaturedScreen extends Screen {
 
     @Override
     protected void init() {
+        building = true;
+        updateW = updateWidth();
         layout();
-
-        // Back is a square arrow at the left, where an app puts it; the label is a tooltip.
-        GearButton back = addRenderableWidget(GearButton.back(GRID_PAD, BAR_Y, BAR_CONTROL_H, b -> {
-            if (detail.active()) {
-                detail.close();
-            } else {
-                onClose();
-            }
-        }));
-        back.setTooltip(Tooltip.create(CommonComponents.GUI_BACK));
 
         // The field's frame and magnifier are drawn by drawHeader; the box itself is borderless
         // text laid inside it, so the icon has room and the hit area is the whole frame.
         EditBox old = search;
-        search = new EditBox(font, fieldX + SEARCH_ICON_W, BAR_Y + (BAR_CONTROL_H - 8) / 2,
+        search = new EditBox(font, fieldX + SEARCH_ICON_W, tinyY(BAR_Y, BAR_CONTROL_H),
                 fieldW - SEARCH_ICON_W - SEARCH_CLEAR_W, 8, old, Component.literal("Search"));
         search.setBordered(false);
-        search.setHint(Component.literal("Search servers...").withStyle(ChatFormatting.DARK_GRAY));
+        search.setTextColor(WHITE);
+        updateSearchHint();
         search.setMaxLength(64);
         search.setResponder(q -> {
+            if (slashFocus) {
+                // The "/" that focused the field arrives as a character too: drop it.
+                slashFocus = false;
+                if (q.endsWith("/")) {
+                    search.setValue(q.substring(0, q.length() - 1));
+                    return;
+                }
+            }
             query = q;
             scroll = 0;
             recompute();
@@ -508,28 +565,36 @@ public class FeaturedScreen extends Screen {
         });
         addRenderableWidget(search);
         addRenderableWidget(friendsPanel.makeBox());
+        addRenderableWidget(detail.makeBox());
         Friends.refresh(false);
 
         retryButton = addRenderableWidget(Button.builder(Component.literal("Retry"), b -> load(true))
                 .bounds(tipX(gridX + gridW / 2) - 40, tipY(gridY + gridH / 2 + 6), 80, 20).build());
 
-        // Settings: a square gear left of the search field, like the back arrow on the right.
+        // Gear and head between the search field and Esc. Sort & filter is the settings' first tab.
         settingsButton = addRenderableWidget(new GearButton(settingsX(), BAR_Y, BAR_CONTROL_H, b -> {
-            closeReason = "settings";
-            Compat.setScreen(minecraft, new SettingsScreen(this, SettingsScreen.Tab.PAGE));
-        }));
-        settingsButton.setTooltip(Tooltip.create(Component.literal("Settings")));
-
-        // Sort & filter: a funnel left of the gear, with a dot on it while the filters differ
-        // from the plain page.
-        filterButton = addRenderableWidget(GearButton.funnel(filterX(), BAR_Y, BAR_CONTROL_H, b -> {
             closeReason = "settings";
             Compat.setScreen(minecraft, new SettingsScreen(this, SettingsScreen.Tab.FILTER));
         }));
-        filterButton.setTooltip(Tooltip.create(Component.literal("Sort & filter: order by players, version and more, or show cracked servers")));
+        settingsButton.setTooltip(Tooltip.create(Component.literal("Settings: sort & filter, and the page")));
 
-        updateButton = addRenderableWidget(Button.builder(Component.empty(), b -> Updater.download())
-                .bounds(0, BAR_Y, 0, BAR_CONTROL_H).build());
+        discordButton = addRenderableWidget(GearButton.icon(discordXPos, BAR_Y, BAR_CONTROL_H, "Discord", Icons.DISCORD, b -> {
+            Screen self = this;
+            Compat.confirmLink(minecraft, self, DISCORD_URL);
+        }));
+        discordButton.setTooltip(Tooltip.create(Component.literal("Join the Discovery Discord")));
+
+        lobbyButton = null;
+        if (lobbyShown) {
+            lobbyButton = addRenderableWidget(GearButton.text(lobbyX(), BAR_Y, BAR_CONTROL_H, LOBBY_LABEL, b -> {
+                closeReason = "lobby";
+                leaveCurrentWorld();
+                Lobby.join(minecraft, this);
+            }));
+            lobbyButton.setTooltip(Tooltip.create(Component.literal("Lobby: a small world to walk around in, run on your own computer")));
+        }
+
+        updateButton = addRenderableWidget(GearButton.text(updateX, BAR_Y, BAR_CONTROL_H, tiny("Update"), b -> Updater.download()));
         shownUpdateState = null;
         refreshUpdateButton();
 
@@ -564,20 +629,56 @@ public class FeaturedScreen extends Screen {
         noticeShowing = !Telemetry.config().noticeSeen && Telemetry.enabled();
         noticeButtons.clear();
         if (noticeShowing) {
-            // Two lines of text, then the buttons on a row of their own at the right, so the
-            // words never fight the buttons for width.
-            int by = screenBottom() - 6 - 20;
-            int bx = innerX + innerW - (72 * 3 + 4 * 2);
+            // A title, two short lines, then the three buttons in a row along the card's bottom.
+            int by = noticeY() + NOTICE_H - NOTICE_PAD - 20;
+            int bx = noticeX() + NOTICE_PAD;
             noticeButtons.add(addRenderableWidget(Button.builder(Component.literal("OK").withStyle(ChatFormatting.GREEN), b -> dismissNotice())
-                    .bounds(bx, by, 72, 20).build()));
+                    .bounds(bx, by, NOTICE_BTN_W, 20).build()));
             noticeButtons.add(addRenderableWidget(Button.builder(Component.literal("Turn off"), b -> {
                 Telemetry.setEnabled(false);
                 dismissNotice();
-            }).bounds(bx + 76, by, 72, 20).build()));
+            }).bounds(bx + NOTICE_BTN_W + 4, by, NOTICE_BTN_W, 20).build()));
             noticeButtons.add(addRenderableWidget(Button.builder(Component.literal("Learn more"), b -> openPrivacy())
-                    .bounds(bx + 152, by, 72, 20).build()));
+                    .bounds(bx + (NOTICE_BTN_W + 4) * 2, by, NOTICE_BTN_W, 20).build()));
         }
         updateButtons();
+        building = false;
+    }
+
+    /** True while {@link #init} runs, so nothing in it starts another rebuild. */
+    private boolean building;
+
+    private static boolean devDetailDone;
+
+    /** Development only: SERVERLIST_AUTO_DETAIL=<slug> opens that server's popup once, for screenshots. */
+    private void devAutoDetail() {
+        // SERVERLIST_DEV_PAGE: tab:saved, chip:smp, query:sky or scroll:300, for screenshots.
+        String page = devDetailDone ? null : FeaturedClient.devEnv("SERVERLIST_DEV_PAGE");
+        if (page != null && page.indexOf(':') > 0) {
+            String what = page.substring(0, page.indexOf(':'));
+            String arg = page.substring(page.indexOf(':') + 1);
+            switch (what) {
+                case "tab" -> switchTab(Tab.valueOf(arg.toUpperCase(Locale.ROOT)));
+                case "chip" -> openSeeAll(arg);
+                case "query" -> search.setValue(arg);
+                case "scroll" -> scroll = clamp(Integer.parseInt(arg), 0, maxScroll());
+                case "carousel" -> {
+                    carouselPos = Float.parseFloat(arg);
+                    devCarouselFrozen = true;
+                }
+                default -> { }
+            }
+        }
+        String slug = FeaturedClient.devEnv("SERVERLIST_AUTO_DETAIL");
+        TrackedServer s = slug == null || devDetailDone ? null : serverFor(slug);
+        if (s != null) {
+            devDetailDone = true;
+            detail.open(new Card(s, innerX, innerY, cardW, CARD_H, false, "dev", 0));
+            String sc = FeaturedClient.devEnv("SERVERLIST_AUTO_DETAIL_SCROLL");
+            if (sc != null) {
+                detail.devScroll(Integer.parseInt(sc));
+            }
+        }
     }
 
     private void dismissNotice() {
@@ -590,8 +691,47 @@ public class FeaturedScreen extends Screen {
 
     private void leaveSeeAll() {
         seeAll = false;
+        seeAllRow = null;
         scroll = 0;
         recompute();
+    }
+
+    /** Opens a row, or every server for {@code null}, as a grid. */
+    private void openSeeAll(String rowId) {
+        tab = Tab.DISCOVER;
+        seeAll = true;
+        seeAllRow = rowId == null || "top".equals(rowId) ? null : rowId;
+        scroll = 0;
+        recompute();
+    }
+
+    private void switchTab(Tab to) {
+        if (tab == to && !seeAll) {
+            return;
+        }
+        tab = to;
+        seeAll = false;
+        seeAllRow = null;
+        scroll = 0;
+        recompute();
+    }
+
+    /** The API's row with this id, or null. */
+    private Featured.Row rowSource(String id) {
+        if (featured == null || id == null) {
+            return null;
+        }
+        for (Featured.Row r : featured.rows()) {
+            if (r.id().equals(id)) {
+                return r;
+            }
+        }
+        return null;
+    }
+
+    /** The row a genre grid is showing, or null for any other grid. */
+    private Featured.Row seeAllSource() {
+        return tab == Tab.DISCOVER && seeAll ? rowSource(seeAllRow) : null;
     }
 
     private void openPrivacy() {
@@ -663,21 +803,116 @@ public class FeaturedScreen extends Screen {
         contentPad = Math.round(width * MAX_SIDE_PADDING * level / TelemetryConfig.SIDE_PADDING_MAX);
         contentScale = (width - 2f * contentPad) / width;
         gridH = Math.round((height - HEADER_H) / contentScale) - FOOTER_H;
-        innerX = gridX + GRID_PAD;
+        innerW = contentWidthFor(gridW);
+        innerX = gridX + (gridW - innerW) / 2;
         innerY = gridY + GRID_PAD;
-        innerW = gridW - GRID_PAD * 2 - SCROLLBAR_W;
         innerH = gridH - GRID_PAD * 2;
-        fieldW = clamp(width / 3, 140, 240);
-        fieldX = width - GRID_PAD - BAR_CONTROL_H - 4 - fieldW;
 
         columns = columnsFor(width);
         cardW = cardWidthFor(width);
-        CARD_H = cardW * 9 / 16 + TILE_TEXT_H;
+        CARD_H = cardHeightFor(cardW);
+        // The neighbours peek in at both ends inside the content's width, never past it.
+        int peek = clamp(innerW * 7 / 100, 16, 44);
+        carouselL = innerX + peek;
+        carouselR = innerX + innerW - peek;
+        carouselTileW = (carouselR - carouselL - GAP * 2) / 3;
+        carouselTileH = carouselTileW * 160 / 338;
         // Four across where each still has room for a name beside its Play button, else fewer.
         int compactCols = clamp((innerW + GAP) / (COMPACT_MIN_W + GAP), 2, 4);
         compactW = (innerW - (compactCols - 1) * GAP) / compactCols;
         heroH = clamp(innerH / 2, 100, HERO_H);
-        topLayout(topSpan > 0);
+        layoutHeader();
+    }
+
+    /**
+     * The content's width on a page this wide: the margins either side are where the carousel's
+     * neighbours peek in, about a tenth of the screen each, and the content stops growing at 640.
+     */
+    static int contentWidthFor(int pageW) {
+        int margin = Math.max(12, Math.round(pageW * 0.09f));
+        return Math.min(pageW - margin * 2, 640);
+    }
+
+    /** The header in screen units, lined up with the content's edges where there is room. */
+    private void layoutHeader() {
+        int x0 = tipX(innerX);
+        int x1 = tipX(innerX + innerW);
+        if (x1 - x0 < 400) {
+            x0 = 8;
+            x1 = width - 8;
+        }
+        String[] labels = tabLabels();
+        tabsX = x0;
+        int tx = x0 + 2;
+        for (int i = 0; i < labels.length; i++) {
+            tabW[i] = font.width(labels[i]) + 14;
+            tabX[i] = tx;
+            tx += tabW[i];
+        }
+        tabsW = tx + 2 - x0;
+        // On a narrow window things give way so the search field keeps room: first the lobby
+        // button, then Esc's word, then the Discord button.
+        for (int squeeze = 0; squeeze < 4; squeeze++) {
+            escShort = squeeze >= 2;
+            discordShown = squeeze < 3;
+            escW = font.width(tiny("Esc")) + 8 + 10 + (escShort ? 0 : 6 + font.width(escLabel()));
+            escX = x1 - escW;
+            meXPos = escX - 5 - BAR_CONTROL_H;
+            settingsXPos = meXPos - 4 - BAR_CONTROL_H;
+            discordXPos = discordShown ? settingsXPos - 4 - BAR_CONTROL_H : settingsXPos;
+            int left = discordXPos;
+            lobbyShown = squeeze == 0 && lobbyOffered();
+            if (lobbyShown) {
+                lobbyXPos = discordXPos - 4 - GearButton.textWidth(LOBBY_LABEL);
+                left = lobbyXPos;
+            }
+            if (updateW > 0) {
+                updateX = left - 4 - updateW;
+                left = updateX;
+            }
+            fieldX = tabsX + tabsW + 5;
+            fieldW = left - 5 - fieldX;
+            if (fieldW >= 110) {
+                break;
+            }
+        }
+        fieldW = Math.max(40, fieldW);
+    }
+
+    /** Whether the header had room for the lobby button, and for Esc's word. */
+    private boolean lobbyShown, escShort, discordShown = true;
+
+    /** The lobby button: only on builds that have one, and not while already in it. */
+    private boolean lobbyOffered() {
+        return Lobby.available() && !Lobby.inLobby(minecraft);
+    }
+
+    /** "Search 3,108 servers by name, IP or tag", as short as the field needs. */
+    private void updateSearchHint() {
+        if (search == null) {
+            return;
+        }
+        int n = onlineTotal();
+        String full = n > 0 ? "Search " + fmt(n) + " servers by name, IP or tag" : "Search servers by name, IP or tag";
+        String hint = tiny(full);
+        int room = fieldW - SEARCH_ICON_W - SEARCH_CLEAR_W - 6;
+        if (font.width(hint) > room) {
+            hint = tiny(n > 0 ? "Search " + fmt(n) + " servers" : "Search servers");
+        }
+        if (font.width(hint) > room) {
+            hint = tiny("Search");
+        }
+        search.setHint(Component.literal(hint).withStyle(s -> s.withColor(0x6F7A73)));
+    }
+
+    /** A card's art height for its width. */
+    static int artHeightFor(int w) {
+        return Math.round(w * 0.38f);
+    }
+
+    /** A card's full height for its width: the art, then the icon row and the footer. */
+    static int cardHeightFor(int w) {
+        return artHeightFor(w) + CARD_BODY_H;
     }
 
     /** At the largest side padding, each margin is this share of the screen's width. */
@@ -719,13 +954,13 @@ public class FeaturedScreen extends Screen {
 
     /** How many whole cards a strip shows on a screen this wide, as {@link #layout} works it out. */
     static int columnsFor(int screenWidth) {
-        int inner = screenWidth - GRID_PAD * 2 - SCROLLBAR_W;
+        int inner = contentWidthFor(screenWidth);
         return clamp((inner + GAP) / (TILE_MIN_W + GAP), 2, MAX_COLUMNS);
     }
 
-    /** A strip card's width on a screen this wide: `columns` whole cards and a sliver of the next. */
+    /** A card's width on a screen this wide: `columns` cards filling the content's width. */
     static int cardWidthFor(int screenWidth) {
-        int inner = screenWidth - GRID_PAD * 2 - SCROLLBAR_W;
+        int inner = contentWidthFor(screenWidth);
         int cols = columnsFor(screenWidth);
         return (inner - (cols - 1) * GAP) / cols;
     }
@@ -744,55 +979,79 @@ public class FeaturedScreen extends Screen {
      * sits left of the search field and hides with it while a server page is open.
      */
     private int settingsX() {
-        return fieldX - 4 - BAR_CONTROL_H;
+        return settingsXPos;
     }
 
-    private int filterX() {
-        return settingsX() - 4 - BAR_CONTROL_H;
+
+    private static final String LOBBY_LABEL = tiny("Lobby");
+
+    private int lobbyX() {
+        return lobbyXPos;
+    }
+
+    /** What the update button says in this state; null while there is nothing to offer. */
+    private static String updateLabel() {
+        return switch (Updater.state()) {
+            case AVAILABLE -> tiny("Update");
+            case DOWNLOADING -> Updater.progress() + "%";
+            case READY -> tiny("Restart");
+            case FAILED -> tiny("Retry update");
+            default -> null;
+        };
+    }
+
+    /** The update button's width in its current state, steady while the percentage counts up. */
+    private int updateWidth() {
+        Updater.State st = Updater.state();
+        if (updateLabel() == null) {
+            return 0;
+        }
+        String widest = st == Updater.State.DOWNLOADING ? "100%" : updateLabel();
+        return GearButton.textWidth(widest);
     }
 
     private void refreshUpdateButton() {
+        boolean open = detail.active();
         if (settingsButton != null) {
-            settingsButton.visible = !detail.active();
+            settingsButton.visible = !open;
         }
-        if (filterButton != null) {
-            filterButton.visible = !detail.active();
+        if (lobbyButton != null) {
+            lobbyButton.visible = !open;
+        }
+        if (discordButton != null) {
+            discordButton.visible = !open && discordShown;
+            discordButton.setX(discordXPos);
+        }
+        if (settingsButton != null) {
+            // Sort & filter lives in settings now: a dot on the gear while it changes the page.
             TelemetryConfig fc = Telemetry.config();
-            filterButton.badge = Browse.active(fc) || fc.showCracked;
+            settingsButton.badge = Browse.active(fc) || fc.showCracked;
         }
         if (updateButton == null) {
             return;
         }
-        Updater.State st = Updater.state();
-        boolean show = !detail.active() && switch (st) {
-            case AVAILABLE, DOWNLOADING, READY, FAILED -> true;
-            default -> false;
-        };
-        updateButton.visible = show;
-        if (!show) {
+        int w = updateWidth();
+        if (w != updateW) {
+            // Shown, hidden or a different word: the search field makes room, so lay out again.
+            if (!building) {
+                rebuildWidgets();
+            }
             return;
         }
-        String label = switch (st) {
-            case AVAILABLE -> "Update to " + Updater.offeredVersion();
-            case DOWNLOADING -> "Updating " + Updater.progress() + "%";
-            case READY -> "Restart to update";
-            default -> "Update failed";
-        };
+        String label = updateLabel();
+        updateButton.visible = label != null && !open;
+        if (label == null) {
+            return;
+        }
+        Updater.State st = Updater.state();
         if (st == shownUpdateState && label.equals(shownUpdateLabel)) {
             return;
         }
         shownUpdateState = st;
         shownUpdateLabel = label;
-        // Too little room beside the title for the full wording: fall back to one word.
-        int titleEnd = GRID_PAD + BAR_CONTROL_H + 8 + Math.round(font.width(Component.literal("Discovery").withStyle(ChatFormatting.BOLD)) * TITLE_SCALE);
-        int w = font.width(label) + 16;
-        if (filterX() - 6 - w < titleEnd + 8) {
-            label = st == Updater.State.DOWNLOADING ? Updater.progress() + "%" : "Update";
-            w = font.width(label) + 16;
-        }
-        updateButton.setMessage(Component.literal(label));
+        updateButton.setLabel(label);
         updateButton.setWidth(w);
-        updateButton.setX(filterX() - 6 - w);
+        updateButton.setX(updateX);
         updateButton.setY(BAR_Y);
         updateButton.active = st == Updater.State.AVAILABLE || st == Updater.State.FAILED;
         updateButton.setTooltip(Tooltip.create(Component.literal(switch (st) {
@@ -825,9 +1084,13 @@ public class FeaturedScreen extends Screen {
 
     @Override
     public void onClose() {
-        // Esc and Back leave See all first, back to the page it came from.
+        // Esc and Back leave See all or a tab first, back to the page it came from.
         if (seeAll && !detail.active()) {
             leaveSeeAll();
+            return;
+        }
+        if (tab != Tab.DISCOVER && !detail.active()) {
+            switchTab(Tab.DISCOVER);
             return;
         }
         if (closeReason == null) {
@@ -863,6 +1126,7 @@ public class FeaturedScreen extends Screen {
                 featured = page;
                 recompute();
                 pageOpened(System.currentTimeMillis() - startedAt, cached);
+                devAutoDetail();
             }
             updateButtons();
         }));
@@ -885,6 +1149,7 @@ public class FeaturedScreen extends Screen {
             if (err != null) {
                 Throwable cause = err.getCause() != null ? err.getCause() : err;
                 Telemetry.event("error", "kind", "search_fetch", "status", httpStatus(cause.getMessage()));
+                searchFailed = true;
             }
             if (err != null || featured == null) {
                 return;
@@ -1049,11 +1314,26 @@ public class FeaturedScreen extends Screen {
         String q = query.trim().toLowerCase(Locale.ROOT);
         TelemetryConfig c = Telemetry.config();
         hero = null;
-        browsing = q.isEmpty() && (Browse.active(c) || seeAll);
-        if (!q.isEmpty() || browsing) {
+        carousel = carouselSlots();
+        updateSearchHint();
+        boolean tabGrid = tab != Tab.DISCOVER;
+        browsing = q.isEmpty() && !tabGrid && (Browse.active(c) || seeAll);
+        if (!q.isEmpty() || browsing || tabGrid) {
+            // What the grid draws from: the tab's own list, a genre's row, or every server.
+            List<TrackedServer> pool;
+            Featured.Row genre = q.isEmpty() ? seeAllSource() : null;
+            if (tabGrid) {
+                Map<String, TrackedServer> known = knownByAddress();
+                Row own = tab == Tab.SAVED ? favouritesRow(known) : recentRow(known);
+                pool = own == null ? List.of() : own.servers();
+            } else if (genre != null) {
+                pool = genre.servers();
+            } else {
+                pool = searchPool();
+            }
             List<TrackedServer> matched = new ArrayList<>();
-            for (TrackedServer s : searchPool()) {
-                if (!Browse.keep(s, c)) {
+            for (TrackedServer s : pool) {
+                if (!tabGrid && !Browse.keep(s, c)) {
                     continue;
                 }
                 if (q.isEmpty()
@@ -1064,16 +1344,19 @@ public class FeaturedScreen extends Screen {
                     matched.add(s);
                 }
             }
-            List<TrackedServer> sorted = Browse.sort(matched, c);
+            List<TrackedServer> sorted = tabGrid ? matched : Browse.sort(matched, c);
             // A plain search keeps its short list of the best matches; sorted or filtered, the
             // player is browsing and gets far more.
-            int limit = Browse.active(c) || seeAll ? BROWSE_LIMIT : SEARCH_LIMIT;
-            shownTotal = sorted.size();
+            int limit = Browse.active(c) || seeAll || tabGrid ? BROWSE_LIMIT : SEARCH_LIMIT;
+            shownTotal = genre != null && !Browse.active(c) ? Math.max(sorted.size(), genre.total()) : sorted.size();
             shown = sorted.size() > limit ? List.copyOf(sorted.subList(0, limit)) : sorted;
             rows = List.of();
             if (!q.isEmpty()) {
                 searchLen = q.length();
                 searchResults = shown.size();
+            }
+            if (shown.isEmpty() && genre != null && !genre.exhausted()) {
+                loadMore(genre);
             }
         } else {
             shown = List.of();
@@ -1272,6 +1555,10 @@ public class FeaturedScreen extends Screen {
         if (open) {
             clearFocus();
         }
+        for (Button b : noticeButtons) {
+            b.visible = noticeShowing && !open;
+        }
+        refreshUpdateButton();
         updateButtons();
     }
 
@@ -1439,6 +1726,10 @@ public class FeaturedScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        // The server popup is over everything, header included, and in screen units.
+        if (detail.active()) {
+            return detail.mouseClicked(event.x(), event.y(), event.button());
+        }
         double mx = cx(event);
         double my = cy(event);
         if (overNotice(mx, my)) {
@@ -1448,7 +1739,7 @@ public class FeaturedScreen extends Screen {
         if (friendsPanel.open()) {
             // Inside, its buttons; anywhere else closes it, and that is all the click does.
             if (friendsPanel.contains(mx, my)) {
-                if (event.button() == 0) {
+                if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
                     friendsPanel.click(mx, my);
                 }
             } else {
@@ -1456,30 +1747,45 @@ public class FeaturedScreen extends Screen {
             }
             return true;
         }
-        if (event.button() == 0 && inside(mx, my, meX(), BAR_Y, BAR_CONTROL_H, BAR_CONTROL_H)) {
-            click();
-            closeReason = "settings";
-            Compat.setScreen(minecraft, new SettingsScreen(this, SettingsScreen.Tab.FRIENDS));
-            return true;
-        }
-        if (event.button() == 0 && inside(mx, my, fieldX, BAR_Y, fieldW, BAR_CONTROL_H)) {
-            if (!query.isEmpty() && inside(mx, my, clearX(), BAR_Y, SEARCH_CLEAR_W, BAR_CONTROL_H)) {
+        boolean left = event.button() == InputConstants.MOUSE_BUTTON_LEFT;
+        double sx = event.x();
+        double sy = event.y();
+        if (left && sy < HEADER_H) {
+            for (int i = 0; i < tabX.length; i++) {
+                if (inside(sx, sy, tabX[i], BAR_Y, tabW[i], BAR_CONTROL_H)) {
+                    click();
+                    switchTab(Tab.values()[i]);
+                    return true;
+                }
+            }
+            if (inside(sx, sy, escX, BAR_Y, escW, BAR_CONTROL_H)) {
                 click();
-                search.setValue("");
+                closeReason = "back";
+                Compat.setScreen(minecraft, parent);
                 return true;
             }
-            if (!super.mouseClicked(event, doubleClick)) {
-                setFocused(search);
+            if (inside(sx, sy, meX(), BAR_Y, BAR_CONTROL_H, BAR_CONTROL_H)) {
+                click();
+                closeReason = "settings";
+                Compat.setScreen(minecraft, new SettingsScreen(this, SettingsScreen.Tab.FRIENDS));
+                return true;
             }
-            return true;
+            if (inside(sx, sy, fieldX, BAR_Y, fieldW, BAR_CONTROL_H)) {
+                if (!query.isEmpty() && inside(sx, sy, clearX(), BAR_Y, SEARCH_CLEAR_W, BAR_CONTROL_H)) {
+                    click();
+                    search.setValue("");
+                    return true;
+                }
+                if (!super.mouseClicked(event, doubleClick)) {
+                    setFocused(search);
+                }
+                return true;
+            }
         }
         if (super.mouseClicked(event, doubleClick)) {
             return true;
         }
-        if (detail.active()) {
-            return detail.mouseClicked(mx, my, event.button());
-        }
-        if (event.button() == 1 && shown.isEmpty()) {
+        if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT && shown.isEmpty()) {
             // Right-click a friend: their menu.
             for (FriendHit f : friendHits) {
                 if (f.id() != null && inside(mx, my, f.x(), f.y(), f.w(), f.h())) {
@@ -1489,42 +1795,27 @@ public class FeaturedScreen extends Screen {
                 }
             }
         }
-        if (event.button() != 0) {
+        if (!left) {
             return false;
         }
         clearFocus();
         if (!inside(mx, my, gridX, gridY, gridW, gridH)) {
             return false;
         }
-
-        for (Strip strip : strips) {
-            if (strip.maxScroll() <= 0) {
-                continue;
-            }
-            StripScroll ss = scrollOf(rows.get(strip.rowIndex()));
-            int pitch = rows.get(strip.rowIndex()).pitch();
-            int page = Math.max(1, innerW / pitch) * pitch;
-            if (inside(mx, my, strip.backX(), strip.arrowY(), ARROW_W, ARROW_H) && ss.target > 0) {
-                click();
-                ss.target = snap(ss.target - page, strip.maxScroll(), pitch);
-                return true;
-            }
-            if (inside(mx, my, strip.forwardX(), strip.arrowY(), ARROW_W, ARROW_H) && ss.target < strip.maxScroll()) {
-                click();
-                ss.target = snap(ss.target + page, strip.maxScroll(), pitch);
-                return true;
-            }
-        }
-
-        if (mx >= innerX + innerW) {
+        if (mx >= scrollbarX()) {
             // The scrollbar: the thumb follows the mouse from where it was grabbed.
             if (maxScroll() > 0) {
                 press = new Press(mx, my, null, -1, scroll, 0f, true);
             }
             return true;
         }
-        if (mx < innerX) {
-            return true;
+        // Links act straight away: chips, See all, the carousel's arrows and bars, Back.
+        for (Link link : links) {
+            if (inside(mx, my, link.x(), link.y(), link.w(), link.h())) {
+                click();
+                runLink(link.action());
+                return true;
+            }
         }
         // Cards act when the button comes back up over the same spot (see mouseReleased), so a
         // press that turns into a drag scrolls instead of opening or joining anything.
@@ -1537,28 +1828,37 @@ public class FeaturedScreen extends Screen {
         float stripStart = stripIndex >= 0 ? scrollOf(rows.get(stripIndex)).current : 0f;
         String target = hitAt(mx, my);
         press = new Press(mx, my, target, stripIndex, scroll, stripStart, false);
-        if (target != null) {
-            return true;
-        }
-        if (clearFiltersW > 0 && !shown.isEmpty() && inside(mx, my, clearFiltersX, clearFiltersY - 2, clearFiltersW, 12)) {
-            click();
+        return true;
+    }
+
+    private void runLink(String action) {
+        if (action.equals("chip:all")) {
+            if (seeAll) {
+                leaveSeeAll();
+            }
+        } else if (action.startsWith("chip:")) {
+            openSeeAll(action.substring(5));
+        } else if (action.startsWith("seeall:")) {
+            openSeeAll(action.substring(7));
+        } else if (action.equals("carousel:prev")) {
+            moveCarousel(-1);
+        } else if (action.equals("carousel:next")) {
+            moveCarousel(1);
+        } else if (action.startsWith("carousel:")) {
+            int i = Integer.parseInt(action.substring(9));
+            int now = carouselIndex();
+            moveCarousel(i - now);
+        } else if (action.equals("clear")) {
             if (Browse.active(Telemetry.config())) {
                 Browse.reset(Telemetry.config());
                 Telemetry.saveConfig();
             }
-            seeAll = false;
-            scroll = 0;
-            recompute();
-            return true;
+            leaveSeeAll();
+        } else if (action.equals("back")) {
+            leaveSeeAll();
+        } else if (action.startsWith("sort:")) {
+            quickSort(action.substring(5));
         }
-        if (seeAllW > 0 && shown.isEmpty() && inside(mx, my, seeAllX, seeAllY - 2, seeAllW, 12)) {
-            click();
-            seeAll = true;
-            scroll = 0;
-            recompute();
-            return true;
-        }
-        return true;
     }
 
     /**
@@ -1579,6 +1879,9 @@ public class FeaturedScreen extends Screen {
             return null;
         }
         String where = "|" + c.row() + "|" + c.pos() + "|" + c.server().slug();
+        if ("carousel".equals(c.row())) {
+            return "open" + where;
+        }
         if (inside(mx, my, c.joinX(), c.joinY(), JOIN_W, JOIN_H)) {
             return "join" + where;
         }
@@ -1655,9 +1958,9 @@ public class FeaturedScreen extends Screen {
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
         if (detail.active()) {
-            return detail.mouseDragged(cx(event), cy(event), event.button()) || super.mouseDragged(event, dx, dy);
+            return detail.mouseDragged(event.x(), event.y(), event.button()) || super.mouseDragged(event, dx, dy);
         }
-        if (press == null || event.button() != 0) {
+        if (press == null || event.button() != InputConstants.MOUSE_BUTTON_LEFT) {
             return super.mouseDragged(event, dx, dy);
         }
         dragTo(cx(event), cy(event));
@@ -1704,9 +2007,9 @@ public class FeaturedScreen extends Screen {
         boolean handled = super.mouseReleased(event);
         if (detail.active()) {
             press = null;
-            return detail.mouseReleased(cx(event), cy(event), event.button()) || handled;
+            return detail.mouseReleased(event.x(), event.y(), event.button()) || handled;
         }
-        if (press == null || event.button() != 0) {
+        if (press == null || event.button() != InputConstants.MOUSE_BUTTON_LEFT) {
             press = null;
             return handled;
         }
@@ -1751,7 +2054,7 @@ public class FeaturedScreen extends Screen {
             friendsPanel.close();
         }
         if (detail.active()) {
-            return detail.mouseScrolled(mx, my, sy);
+            return detail.mouseScrolled(screenX, screenY, sy);
         }
         if (!inside(mx, my, gridX, gridY, gridW, gridH)) {
             return super.mouseScrolled(screenX, screenY, sx, sy);
@@ -1793,6 +2096,11 @@ public class FeaturedScreen extends Screen {
             closeReason = "esc";
         }
         if (!typing) {
+            if (key == InputConstants.KEY_SLASH && search.visible) {
+                setFocused(search);
+                slashFocus = true;
+                return true;
+            }
             if ((key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) && selected != null) {
                 join(selected);
                 return true;
@@ -1886,7 +2194,7 @@ public class FeaturedScreen extends Screen {
 
     private void ensureVisibleInGrid(int index) {
         int row = index / columns;
-        int top = GRID_BAR_H + row * (CARD_H + GAP);
+        int top = gridTop() + row * (CARD_H + GAP);
         if (top < scroll) {
             scroll = top;
         } else if (top + CARD_H > scroll + innerH) {
@@ -1895,23 +2203,34 @@ public class FeaturedScreen extends Screen {
         scroll = clamp(scroll, 0, maxScroll());
     }
 
-    /** What sits above the first row: the friends strip, on the plain page. */
+    /** What sits above the first row on the front page: the carousel, the chips, friends. */
     private int heroOffset() {
-        return rows.isEmpty() ? 0 : friendsH() + ROW_GAP;
+        if (rows.isEmpty()) {
+            return 0;
+        }
+        int h = carousel.isEmpty() ? 0 : carouselTileH + 8;
+        h += CHIPS_H + 12;
+        if (showFriends()) {
+            h += friendsH() + ROW_GAP;
+        }
+        return h;
     }
 
-    /** The strip is only as tall as what is in it: the second line goes when no tile has one. */
+    /** Above a grid's first cards: the chips on a genre's grid, then the count line. */
+    private int gridTop() {
+        return (chipsInGrid() ? CHIPS_H + 10 : 0) + GRID_BAR_H;
+    }
+
+    /** Head, then two lines: a friend's name and where they are, or the Add tile's "Add friends". */
     private int friendsH() {
-        Friends.Snapshot snap = Friends.snapshot();
-        boolean sub = !snap.friends().isEmpty() || !snap.incoming().isEmpty();
-        return FRIENDS_NAME_H + (sub ? FRIENDS_SUB_H : 0);
+        return FRIENDS_NAME_H + FRIENDS_SUB_H;
     }
 
     private int maxScroll() {
         int content;
         if (!shown.isEmpty()) {
             int gridRows = (shown.size() + columns - 1) / columns;
-            content = GRID_BAR_H + gridRows * (CARD_H + GAP) - GAP;
+            content = gridTop() + gridRows * (CARD_H + GAP) - GAP;
         } else {
             content = heroOffset() - ROW_GAP + PAGE_FOOTER_H;
             for (Row r : rows) {
@@ -1930,65 +2249,114 @@ public class FeaturedScreen extends Screen {
         if (overNotice(mouseX, mouseY)) {
             mouseX = mouseY = -1;
         }
-        if (!shown.isEmpty() || detail.active() || rows.isEmpty()) {
+        boolean modal = detail.active();
+        if (!shown.isEmpty() || modal || rows.isEmpty()) {
             friendsPanel.close();
         }
-        int pageX = mouseY < HEADER_H ? -1 : (int) Math.floor(contentX(mouseX, mouseY));
-        int pageY = mouseY < HEADER_H ? -1 : (int) Math.floor(contentY(mouseY));
+        tickCarousel(mouseX, mouseY);
+        // The game, or the title panorama, blurred behind, and a shade over it so text reads.
+        g.fill(0, 0, width, height, OVERLAY);
+        int pageMouseX = modal || mouseY < HEADER_H ? -1 : (int) Math.floor(contentX(mouseX, mouseY));
+        int pageMouseY = modal || mouseY < HEADER_H ? -1 : (int) Math.floor(contentY(mouseY));
         boolean scaled = contentScale < 0.999f;
         if (scaled) {
-            // The margins are the page's own colour, so it reads as one panel and not a box
-            // floating over the game behind it.
-            g.fill(0, HEADER_H, contentPad + 1, height, PAGE_BG);
-            g.fill(width - contentPad - 1, HEADER_H, width, height, PAGE_BG);
             g.pose().pushMatrix();
             g.pose().translate(contentPad, HEADER_H);
             g.pose().scale(contentScale, contentScale);
             g.pose().translate(0, -HEADER_H);
         }
-        boolean overPanel = friendsPanel.contains(pageX, pageY);
-        drawContent(g, overPanel ? -1 : pageX, overPanel ? -1 : pageY);
-        friendsPanel.draw(g, friendHits, pageX, pageY);
+        boolean overPanel = friendsPanel.contains(pageMouseX, pageMouseY);
+        drawPage(g, overPanel ? -1 : pageMouseX, overPanel ? -1 : pageMouseY);
+        friendsPanel.draw(g, friendHits, pageMouseX, pageMouseY);
         if (scaled) {
             g.pose().popMatrix();
         }
         drawNotice(g);
-        drawHeader(g, mouseX, mouseY);
+        drawHeader(g, modal ? -1 : mouseX, modal ? -1 : mouseY);
+        if (modal) {
+            // A layer of its own: within one, text is drawn after shapes, so the page's words
+            // would show through the panel.
+            g.nextStratum();
+            detail.draw(g, mouseX, mouseY);
+        }
         super.extractRenderState(g, mouseX, mouseY, delta);
     }
 
     /**
-     * The title bar: back arrow, the title at row-title size, and the search field with its
-     * magnifier and clear cross. The widgets themselves (the arrow button, the text inside the
-     * field) draw after this.
+     * The bar across the top, floating over the page with no background of its own: the
+     * Discover / Saved / Recent tabs, the search field, the filter, settings and the player's
+     * head, and Esc. The widgets themselves (the text in the field, the gear) draw after this.
      */
     private void drawHeader(GuiGraphicsExtractor g, int mouseX, int mouseY) {
-        g.fill(0, 0, width, HEADER_H, HEADER_BG);
-        g.fill(0, HEADER_H - 1, width, HEADER_H, 0xFF000000);
-        g.fill(0, HEADER_H - 2, width, HEADER_H - 1, 0xFF1F1F23);
+        // The page scrolls up under the bar and fades out just before it.
+        g.fillGradient(0, HEADER_H - 2, width, HEADER_H + 6, OVERLAY_EDGE, 0x00000000);
 
-        Component title = Component.literal("Discovery");
-        int titleH = Math.round(8 * TITLE_SCALE);
-        textScaled(g, title, GRID_PAD + BAR_CONTROL_H + 8, BAR_Y + (BAR_CONTROL_H - titleH) / 2, TITLE_SCALE, WHITE);
+        // Tabs: one panel, the current tab a light pill with dark text.
+        Round.fill(g, tabsX, BAR_Y, tabsW, BAR_CONTROL_H, RADIUS, PANEL);
+        Round.outline(g, tabsX, BAR_Y, tabsW, BAR_CONTROL_H, RADIUS, 0x14FFFFFF);
+        String[] labels = tabLabels();
+        for (int i = 0; i < labels.length; i++) {
+            boolean on = tab.ordinal() == i;
+            boolean hover = !on && inside(mouseX, mouseY, tabX[i], BAR_Y + 2, tabW[i], BAR_CONTROL_H - 4);
+            if (on) {
+                Round.fill(g, tabX[i], BAR_Y + 2, tabW[i], BAR_CONTROL_H - 4, 3, PILL);
+            } else if (hover) {
+                Round.fill(g, tabX[i], BAR_Y + 2, tabW[i], BAR_CONTROL_H - 4, 3, 0x1AFFFFFF);
+            }
+            int ty = tinyY(BAR_Y + 2, BAR_CONTROL_H - 4);
+            g.text(font, labels[i], tabX[i] + (tabW[i] - font.width(labels[i])) / 2 + 1, ty, on ? PILL_TEXT : hover ? WHITE : MUTED, false);
+        }
 
         drawMe(g, mouseX, mouseY);
+        drawEsc(g, mouseX, mouseY);
         if (detail.active()) {
             return;
         }
         boolean focused = search.isFocused();
-        // A dark rounded field with a thin rim, lighter while typing, and a pixel magnifier.
         boolean fieldHover = inside(mouseX, mouseY, fieldX, BAR_Y, fieldW, BAR_CONTROL_H);
-        Round.fill(g, fieldX, BAR_Y, fieldW, BAR_CONTROL_H, RADIUS, focused ? 0xFF8A8A94 : fieldHover ? 0xFF55555E : 0xFF3A3A40);
-        Round.fill(g, fieldX + 1, BAR_Y + 1, fieldW - 2, BAR_CONTROL_H - 2, RADIUS - 1, 0xFF0E0E10);
-        drawPixels(g, MAGNIFIER, fieldX + 7, BAR_Y + (BAR_CONTROL_H - MAGNIFIER.length) / 2, focused ? WHITE : 0xFF8A8A94);
+        Round.fill(g, fieldX, BAR_Y, fieldW, BAR_CONTROL_H, RADIUS, focused ? PANEL_HOVER : PANEL);
+        Round.outline(g, fieldX, BAR_Y, fieldW, BAR_CONTROL_H, RADIUS, focused ? 0x8CFFFFFF : fieldHover ? 0x33FFFFFF : 0x14FFFFFF);
+        drawPixels(g, MAGNIFIER, fieldX + 7, BAR_Y + (BAR_CONTROL_H - MAGNIFIER.length) / 2, focused ? WHITE : MUTED);
         if (!query.isEmpty()) {
             boolean hover = inside(mouseX, mouseY, clearX(), BAR_Y, SEARCH_CLEAR_W, BAR_CONTROL_H);
-            String cross = "\u00d7";
-            g.text(font, cross, clearX() + (SEARCH_CLEAR_W - font.width(cross)) / 2, BAR_Y + (BAR_CONTROL_H - 8) / 2, hover ? WHITE : GRAY);
+            String cross = "×";
+            g.text(font, cross, clearX() + (SEARCH_CLEAR_W - font.width(cross)) / 2, BAR_Y + (BAR_CONTROL_H - 8) / 2, hover ? WHITE : MUTED);
+        } else if (!focused && fieldW > 120) {
+            // The key that jumps here.
+            int kx = fieldX + fieldW - 18;
+            int ky = BAR_Y + 4;
+            Round.fill(g, kx, ky, 12, BAR_CONTROL_H - 8, 2, 0x14FFFFFF);
+            Round.outline(g, kx, ky, 12, BAR_CONTROL_H - 8, 2, 0x26FFFFFF);
+            g.text(font, "/", kx + 4, ky + (BAR_CONTROL_H - 8 - 8) / 2 + 1, MUTED, false);
         }
     }
 
-    /** The status code in a fetch error ("HTTP 503 from â€¦"), or 0 when it never got one. */
+    private String[] tabLabels() {
+        return new String[]{tiny("Discover"), "★ " + tiny("Saved"), tiny("Recent")};
+    }
+
+    /** What Esc does from here, on its own button at the right end: back to the lobby or the menu. */
+    private String escLabel() {
+        return tiny(Lobby.inLobby(minecraft) ? "Lobby" : "Back");
+    }
+
+    private void drawEsc(GuiGraphicsExtractor g, int mouseX, int mouseY) {
+        boolean hover = inside(mouseX, mouseY, escX, BAR_Y, escW, BAR_CONTROL_H);
+        Round.fill(g, escX, BAR_Y, escW, BAR_CONTROL_H, RADIUS, hover ? PANEL_HOVER : PANEL);
+        Round.outline(g, escX, BAR_Y, escW, BAR_CONTROL_H, RADIUS, hover ? 0x8CFFFFFF : 0x14FFFFFF);
+        String key = tiny("Esc");
+        int kw = font.width(key) + 8;
+        int kx = escX + 5;
+        int ky = BAR_Y + 4;
+        Round.fill(g, kx, ky, kw, BAR_CONTROL_H - 8, 2, 0x1AFFFFFF);
+        Round.outline(g, kx, ky, kw, BAR_CONTROL_H - 8, 2, 0x26FFFFFF);
+        g.text(font, key, kx + 4, tinyY(ky, BAR_CONTROL_H - 8), MUTED, false);
+        if (!escShort) {
+            g.text(font, escLabel(), kx + kw + 6, tinyY(BAR_Y, BAR_CONTROL_H), WHITE, false);
+        }
+    }
+
+    /** The status code in a fetch error ("HTTP 503 from …"), or 0 when it never got one. */
     private static int httpStatus(String message) {
         if (message == null) {
             return 0;
@@ -2017,7 +2385,55 @@ public class FeaturedScreen extends Screen {
             "........##",
     };
 
+    /** A speech bubble, 8 by 7, for comment counts. */
+    private static final String[] BUBBLE = {
+            "########",
+            "########",
+            "########",
+            "########",
+            "########",
+            ".##.....",
+            ".#......",
+    };
+
+    /** The comment bubble beside a count at text row {@code y}; only the colour's alpha is used. */
+    static void drawBubble(GuiGraphicsExtractor g, int x, int y, int color) {
+        Icons.COMMENT.draw(g, x - 1, y - 1, (color & 0xFF000000) | 0xFFFFFF);
+    }
+
     /** A little pixel drawing, '#' for a pixel, in one colour. */
+    /**
+     * Where to draw tinycaps so they sit in the middle of a box: the small capitals fill only rows
+     * 2 to 6 of a glyph, so centring the whole 8-row cell leaves them low.
+     */
+    static int tinyY(int boxY, int boxH) {
+        return boxY + (boxH - 5) / 2 - 2;
+    }
+
+    /**
+     * Small capitals with numbers in them ("ᴀʟʟ · 3,114"): digits stand two rows taller than the
+     * small capitals, so centring the line leaves them riding high. Runs of digits go one pixel
+     * lower to sit in the middle with the letters.
+     */
+    void drawTinyWithDigits(GuiGraphicsExtractor g, String text, int x, int y, int color) {
+        int i = 0;
+        while (i < text.length()) {
+            boolean digits = isDigitish(text.charAt(i));
+            int j = i;
+            while (j < text.length() && isDigitish(text.charAt(j)) == digits) {
+                j++;
+            }
+            String run = text.substring(i, j);
+            g.text(font, run, x, digits ? y + 1 : y, color, false);
+            x += font.width(run);
+            i = j;
+        }
+    }
+
+    private static boolean isDigitish(char c) {
+        return (c >= '0' && c <= '9') || c == ',' || c == '.' || c == '%';
+    }
+
     static void drawPixels(GuiGraphicsExtractor g, String[] rows, int x, int y, int color) {
         for (int r = 0; r < rows.length; r++) {
             String line = rows[r];
@@ -2035,17 +2451,28 @@ public class FeaturedScreen extends Screen {
         }
     }
 
-    /** The player's own head at the right end of the bar; it opens the Friends settings. */
+    /** A small solid triangle pointing left or right, {@code h} tall. */
+    static void drawTriangle(GuiGraphicsExtractor g, int x, int y, int h, boolean right, int color) {
+        for (int i = 0; i < h; i++) {
+            int len = Math.min(i, h - 1 - i) + 1;
+            if (right) {
+                g.fill(x, y + i, x + len, y + i + 1, color);
+            } else {
+                g.fill(x + (h + 1) / 2 - len, y + i, x + (h + 1) / 2, y + i + 1, color);
+            }
+        }
+    }
+
+    /** The player's own head, left of Esc; it opens the Friends settings. */
     private void drawMe(GuiGraphicsExtractor g, int mouseX, int mouseY) {
         int x = meX();
         String name = minecraft.getUser().getName();
         boolean hover = inside(mouseX, mouseY, x, BAR_Y, BAR_CONTROL_H, BAR_CONTROL_H);
         RemoteTextures.Tex head = RemoteTextures.get("head:" + name, "https://mc-heads.net/avatar/" + name + "/64");
         if (head != null) {
-            g.blit(RenderPipelines.GUI_TEXTURED, head.id(), x, BAR_Y, 0f, 0f, BAR_CONTROL_H, BAR_CONTROL_H, BAR_CONTROL_H, BAR_CONTROL_H);
-            Round.mask(g, x, BAR_Y, BAR_CONTROL_H, BAR_CONTROL_H, RADIUS, HEADER_BG);
+            Round.image(g, head.id(), x, BAR_Y, BAR_CONTROL_H, BAR_CONTROL_H, 0f, 1f, 0f, 1f, RADIUS, true, true);
         } else {
-            Round.fill(g, x, BAR_Y, BAR_CONTROL_H, BAR_CONTROL_H, RADIUS, TILE_BG);
+            Round.fill(g, x, BAR_Y, BAR_CONTROL_H, BAR_CONTROL_H, RADIUS, PANEL);
         }
         if (hover) {
             Round.outline(g, x, BAR_Y, BAR_CONTROL_H, BAR_CONTROL_H, RADIUS, WHITE);
@@ -2054,53 +2481,64 @@ public class FeaturedScreen extends Screen {
     }
 
     private int meX() {
-        return width - GRID_PAD - BAR_CONTROL_H;
+        return meXPos;
     }
 
     private int clearX() {
         return fieldX + fieldW - SEARCH_CLEAR_W;
     }
 
-    /** "2,171 servers online": the Top row's length, plus the hero it leaves out. */
-    private String onlineCount() {
+    /** "3,108 servers online": the Top row's length, plus the hero it leaves out. */
+    private int onlineTotal() {
         if (featured == null) {
-            return null;
+            return 0;
         }
         for (Featured.Row r : featured.rows()) {
             if ("top".equals(r.id())) {
-                return fmt(r.total() + (featured.hero() != null ? 1 : 0)) + " servers online";
+                return r.total() + (featured.hero() != null ? 1 : 0);
             }
         }
-        return null;
+        return featured.servers().size();
     }
 
-
-    private void drawContent(GuiGraphicsExtractor g, int mouseX, int mouseY) {
-        if (detail.active()) {
-            // The rows stay under the page while it fades in and out.
-            if (detail.showsRowsBehind()) {
-                drawPage(g, -1, -1);
-            }
-            detail.draw(g, mouseX, mouseY);
-            return;
-        }
-        drawPage(g, mouseX, mouseY);
+    private String onlineCount() {
+        int n = onlineTotal();
+        return n <= 0 ? null : tiny(fmt(n) + " servers online");
     }
+
+    // ---- the page -----------------------------------------------------
 
     private void drawPage(GuiGraphicsExtractor g, int mouseX, int mouseY) {
-        // The list background scrolls with the content, as vanilla's does.
-        g.fill(gridX, gridY, gridX + gridW, gridY + gridH, PAGE_BG);
-
         cards.clear();
         strips.clear();
-        if (shown.isEmpty() && rows.isEmpty() && hero == null) {
-            String msg = loading ? "Loading servers..." : error != null ? "Couldn't reach serverlist.cc"
-                    : browsing && searchable == null ? "Loading servers..."
-                    : Browse.active(Telemetry.config()) ? "No servers match these filters. Change them with the funnel, top right." : "No servers match.";
-            g.text(font, msg, gridX + gridW / 2 - font.width(msg) / 2, gridY + gridH / 2 - 14, GRAY);
-            if (error != null && !loading) {
-                String detail = truncate(error, gridW - 40);
-                g.text(font, detail, gridX + gridW / 2 - font.width(detail) / 2, gridY + gridH / 2 - 3, DARK_GRAY);
+        links.clear();
+        boolean searching = !query.isBlank() && shown.isEmpty() && searchable == null && !searchFailed;
+        if ((featured == null && error == null) || searching) {
+            drawSkeleton(g, searching);
+            return;
+        }
+        if (shown.isEmpty() && rows.isEmpty()) {
+            String msg;
+            String sub = null;
+            if (error != null && featured == null) {
+                msg = tiny("Couldn't reach serverlist.cc");
+                sub = error;
+            } else if (tab == Tab.SAVED && query.isBlank()) {
+                msg = tiny("No saved servers yet");
+                sub = "Star a server and it shows up here.";
+            } else if (tab == Tab.RECENT && query.isBlank()) {
+                msg = tiny("Nothing here yet");
+                sub = "Servers you join show up here.";
+            } else if (Browse.active(Telemetry.config())) {
+                msg = tiny("No servers match these filters");
+                sub = "Change them in settings, top right.";
+            } else {
+                msg = tiny("No servers match");
+            }
+            g.text(font, msg, gridX + gridW / 2 - font.width(msg) / 2, gridY + gridH / 2 - 14, WHITE, false);
+            if (sub != null) {
+                String line = truncate(sub, gridW - 40);
+                g.text(font, line, gridX + gridW / 2 - font.width(line) / 2, gridY + gridH / 2 - 2, MUTED, false);
             }
             return;
         }
@@ -2112,82 +2550,219 @@ public class FeaturedScreen extends Screen {
             drawRows(g, mouseX, mouseY);
         }
         g.disableScissor();
+        drawThumb(g, mouseX, mouseY);
+    }
 
+    /** The slim scroll thumb at the right edge of the screen, brighter under the mouse. */
+    private void drawThumb(GuiGraphicsExtractor g, int mouseX, int mouseY) {
         int max = maxScroll();
-        if (max > 0) {
-            int trackX = gridX + gridW - GRID_PAD - SCROLLBAR_W + 2;
-            int thumbH = Math.max(16, innerH * innerH / (max + innerH));
-            int thumbY = innerY + (innerH - thumbH) * scroll / max;
-            g.blitSprite(RenderPipelines.GUI_TEXTURED, SCROLLER_BACKGROUND, trackX, innerY, SCROLLBAR_W, innerH);
-            g.blitSprite(RenderPipelines.GUI_TEXTURED, SCROLLER, trackX, thumbY, SCROLLBAR_W, thumbH);
+        if (max <= 0) {
+            return;
         }
+        int thumbH = Math.max(16, innerH * innerH / (max + innerH));
+        int thumbY = innerY + (innerH - thumbH) * scroll / max;
+        boolean hot = (press != null && press.scrollbar) || inside(mouseX, mouseY, scrollbarX(), gridY, gridX + gridW - scrollbarX(), gridH);
+        Round.fill(g, gridX + gridW - 5, thumbY, 3, thumbH, 1, hot ? 0x99FFFFFF : 0x40FFFFFF);
+    }
+
+    /** Where the page's scrollbar grab area starts: the last few pixels at the right. */
+    private int scrollbarX() {
+        return gridX + gridW - 10;
     }
 
     /**
-     * Search results, or the browsed list, as a plain grid the whole width, under a line that
-     * says how many there are and how they are sorted, with "Clear filters" at its right.
+     * Loading: grey shapes where the cards will be, still, so the page doesn't jump when they
+     * arrive. A search waiting on the full list says so, with dots that count up and back.
+     */
+    private void drawSkeleton(GuiGraphicsExtractor g, boolean searching) {
+        int y = innerY;
+        if (searching) {
+            String label = tiny("Searching") + dots();
+            g.text(font, label, innerX, y + 3, MUTED, false);
+            y += GRID_BAR_H;
+        } else {
+            for (int k = 0; k < 3; k++) {
+                int x = innerX + k * (carouselTileW + GAP);
+                Round.fill(g, x, y, carouselTileW, carouselTileH, RADIUS + 1, SKELETON);
+            }
+            y += carouselTileH + 8;
+            int cx = innerX;
+            int[] chipW = {46, 26, 48, 26, 44};
+            for (int w : chipW) {
+                Round.fill(g, cx, y, w, CHIPS_H, 3, SKELETON);
+                cx += w + 4;
+            }
+            y += CHIPS_H + 12;
+        }
+        int rowsShown = searching ? 3 : 2;
+        for (int r = 0; r < rowsShown && y < gridY + gridH; r++) {
+            if (!searching) {
+                Round.fill(g, innerX, y + 3, 70, 6, 2, SKELETON);
+                y += ROW_TITLE_H;
+            }
+            for (int c = 0; c < columns; c++) {
+                int x = innerX + c * (cardW + GAP);
+                drawSkeletonCard(g, x, y, cardW, CARD_H);
+            }
+            y += CARD_H + (searching ? GAP : ROW_GAP);
+        }
+    }
+
+    private void drawSkeletonCard(GuiGraphicsExtractor g, int x, int y, int w, int h) {
+        int artH = artHeightFor(w);
+        Round.fill(g, x, y, w, h, RADIUS, PANEL);
+        Round.fill(g, x, y, w, artH, RADIUS, SKELETON, true, false);
+        int iy = y + artH + 5;
+        Round.fill(g, x + 5, iy, 18, 18, 3, SKELETON);
+        Round.fill(g, x + 28, iy + 2, Math.min(50, w - 34), 5, 2, SKELETON);
+        Round.fill(g, x + 28, iy + 11, Math.min(36, w - 34), 4, 2, SKELETON);
+        Round.fill(g, x + 5, y + h - 10, 30, 4, 2, SKELETON);
+    }
+
+    /** "", ".", "..", "...", "..", "." and round again: the searching dots. */
+    static String dots() {
+        int[] seq = {1, 2, 3, 2};
+        return ".".repeat(seq[(int) (Util.getMillis() / 350L % seq.length)]);
+    }
+
+    /**
+     * Search results, a tab, a genre or See all, as a plain grid the whole width under a line
+     * saying how many there are and how they are sorted. A genre's grid keeps the chip row on
+     * top, so the next genre is one click away.
      */
     private void drawSearchGrid(GuiGraphicsExtractor g, int mouseX, int mouseY) {
-        drawGridBar(g, innerY - scroll, mouseX, mouseY);
-        int gridCardW = (innerW - (columns - 1) * GAP) / columns;
-        String rowId = browsing ? "browse" : "search";
+        int y = innerY - scroll;
+        if (chipsInGrid()) {
+            drawChips(g, y, mouseX, mouseY, false);
+            y += CHIPS_H + 10;
+        }
+        drawGridBar(g, y, mouseX, mouseY);
+        int top = y + GRID_BAR_H;
+        String rowId = tab != Tab.DISCOVER ? tab.name().toLowerCase(Locale.ROOT) : browsing ? "browse" : "search";
         for (int i = 0; i < shown.size(); i++) {
             int col = i % columns;
             int row = i / columns;
-            int x = innerX + col * (gridCardW + GAP);
-            int y = innerY + GRID_BAR_H + row * (CARD_H + GAP) - scroll;
-            Card card = new Card(shown.get(i), x, y, gridCardW, CARD_H, false, rowId, i);
+            int x = innerX + col * (cardW + GAP);
+            int cy = top + row * (CARD_H + GAP);
+            Card card = new Card(shown.get(i), x, cy, cardW, CARD_H, false, rowId, i);
             cards.add(card);
-            if (y + CARD_H < gridY - gridH || y > gridY + gridH * 2) {
+            if (cy + CARD_H < gridY - gridH || cy > gridY + gridH * 2) {
                 continue;
             }
-            if (y + CARD_H < gridY || y > gridY + gridH) {
-                // A screen away: load its art now so it is there when it scrolls in.
-                Artwork.prefetch(card.server(), gridCardW, false, true);
+            if (cy + CARD_H < gridY || cy > gridY + gridH) {
+                Artwork.prefetch(card.server(), cardW, false, true);
                 continue;
             }
             impression(card);
-            if (inside(mouseX, mouseY, x, y, gridCardW, CARD_H)) {
+            if (inside(mouseX, mouseY, x, cy, cardW, CARD_H)) {
                 Artwork.prefetch(card.server(), innerW, true, true);
             }
-            drawCard(g, card, i, mouseX, mouseY);
+            drawCard(g, card, i, mouseX, mouseY, true);
+        }
+        // A genre's grid grows as it is scrolled, a page at a time.
+        Featured.Row source = seeAllSource();
+        if (source != null && !source.exhausted() && query.isBlank()) {
+            int lastY = top + ((shown.size() - 1) / columns) * (CARD_H + GAP);
+            if (lastY < gridY + gridH * 2) {
+                loadMore(source);
+            }
         }
     }
 
-    /** The grid's top line: "312 servers Â· Newest version Â· cracked shown", and Clear filters. */
+    /** The grid's top line: "312 servers · Most players", and Back or Clear filters. */
     private void drawGridBar(GuiGraphicsExtractor g, int y, int mouseX, int mouseY) {
-        clearFiltersW = 0;
         TelemetryConfig c = Telemetry.config();
-        boolean filtered = Browse.active(c) || seeAll;
         String count = shownTotal > shown.size()
                 ? "Top " + fmt(shown.size()) + " of " + fmt(shownTotal) + " servers"
                 : fmt(shownTotal) + (shownTotal == 1 ? " server" : " servers");
-        if (searchable == null) {
+        if (seeAllSource() != null && !Browse.active(c)) {
+            // A genre's grid loads as it scrolls; the count is the genre's.
+            count = fmt(shownTotal) + " servers";
+        } else if (tab == Tab.SAVED && query.isBlank()) {
+            count = fmt(shownTotal) + " saved";
+        } else if (tab == Tab.RECENT && query.isBlank()) {
+            count = fmt(shownTotal) + " played recently";
+        } else if (searchable == null && !query.isBlank()) {
             count += " (loading the full list...)";
         }
-        String line = count + " Â· " + Browse.summary(c);
-        int textY = y + (GRID_BAR_H - 8) / 2 - 2;
-        if (filtered) {
-            String clear = Browse.active(c) ? "Clear filters" : "Back";
-            clearFiltersW = font.width(clear);
-            clearFiltersX = innerX + innerW - clearFiltersW;
-            clearFiltersY = textY;
-            boolean hover = inside(mouseX, mouseY, clearFiltersX, clearFiltersY - 2, clearFiltersW, 12);
-            g.text(font, Component.literal(clear).withStyle(hover ? ChatFormatting.UNDERLINE : ChatFormatting.RESET), clearFiltersX, textY, hover ? WHITE : AQUA, false);
+        String line = tiny(count);
+        String summary = tab == Tab.DISCOVER ? " · " + tiny(Browse.summary(c)) : "";
+        int textY = y + (GRID_BAR_H - 8) / 2 - 1;
+        int room = innerW;
+        if (tab == Tab.DISCOVER && (Browse.active(c) || seeAll)) {
+            String clear = tiny(Browse.active(c) ? "Clear filters" : "Back");
+            int w = font.width(clear);
+            int x = innerX + innerW - w;
+            boolean hover = inside(mouseX, mouseY, x, textY - 2, w, 12);
+            g.text(font, clear, x, textY, hover ? WHITE : 0xFF7FD4FF, false);
+            links.add(new Link(Browse.active(c) ? "clear" : "back", x, textY - 2, w, 12));
+            room -= w + 12;
         }
-        int room = innerW - (filtered ? clearFiltersW + 12 : 0);
-        g.text(font, truncate(line, room), innerX, textY, GRAY, false);
+        if (tab == Tab.DISCOVER) {
+            // The order, one click away: a small switch at the right of the line.
+            int cx = innerX + room;
+            Browse.Sort now = Browse.Sort.of(c.sort);
+            for (int i = QUICK_SORTS.length - 1; i >= 0; i--) {
+                if (QUICK_SORTS[i] == Browse.Sort.RATING && !cc.serverlist.featured.api.Social.hasRatings()) {
+                    continue; // nothing is rated yet
+                }
+                String label = tiny(QUICK_SORT_LABELS[i]);
+                int pw = font.width(label) + 9;
+                cx -= pw;
+                boolean on = now == QUICK_SORTS[i];
+                boolean hover = !on && inside(mouseX, mouseY, cx, y + 2, pw, 12);
+                if (on) {
+                    Round.fill(g, cx, y + 2, pw, 12, 3, PILL);
+                } else if (hover) {
+                    Round.fill(g, cx, y + 2, pw, 12, 3, 0x1AFFFFFF);
+                }
+                g.text(font, label, cx + 5, tinyY(y + 2, 12), on ? PILL_TEXT : hover ? WHITE : MUTED, false);
+                links.add(new Link("sort:" + QUICK_SORTS[i].id, cx, y + 2, pw, 12));
+                cx -= 2;
+            }
+            String by = tiny("Sort");
+            cx -= font.width(by) + 5;
+            g.text(font, by, cx, textY, MUTED_DIM, false);
+            room = cx - 12 - innerX;
+        }
+        // What the filters are doing, only when it fits whole.
+        if (font.width(line + summary) <= room) {
+            line += summary;
+        }
+        g.text(font, truncate(line, room), innerX, textY, MUTED, false);
+    }
+
+    private static final Browse.Sort[] QUICK_SORTS = {Browse.Sort.TOP, Browse.Sort.PLAYERS, Browse.Sort.HEARTS, Browse.Sort.RATING};
+    private static final String[] QUICK_SORT_LABELS = {"Top", "Players", "Hearts", "Rating"};
+
+    private void quickSort(String id) {
+        TelemetryConfig c = Telemetry.config();
+        if (!id.equals(c.sort)) {
+            c.sort = id;
+            Telemetry.saveConfig();
+            scroll = 0;
+            recompute();
+        }
     }
 
     /**
-     * The friends strip, then a titled section per row: Top servers as two rows of tiles with
-     * See all, every other row a strip that scrolls sideways on its own.
+     * The front page: the carousel, the genre chips, friends, then a titled strip per row that
+     * scrolls sideways on its own.
      */
     private void drawRows(GuiGraphicsExtractor g, int mouseX, int mouseY) {
         int y = innerY - scroll;
         friendHits.clear();
-        seeAllW = 0;
-        if (!rows.isEmpty()) {
+        if (!carousel.isEmpty()) {
+            if (y + carouselTileH >= gridY && y <= gridY + gridH) {
+                drawCarousel(g, y, mouseX, mouseY);
+            }
+            y += carouselTileH + 8;
+        }
+        if (y + CHIPS_H >= gridY && y <= gridY + gridH) {
+            drawChips(g, y, mouseX, mouseY, true);
+        }
+        y += CHIPS_H + 12;
+        if (showFriends()) {
             int fh = friendsH();
             if (y + fh >= gridY && y <= gridY + gridH) {
                 drawFriends(g, y, fh, mouseX, mouseY);
@@ -2199,84 +2774,25 @@ public class FeaturedScreen extends Screen {
         for (int r = 0; r < rows.size(); r++) {
             Row row = rows.get(r);
             int stripY = y + ROW_TITLE_H;
-            int bandH = row.height();
-            boolean onScreen = stripY + bandH >= gridY && y <= gridY + gridH;
-
-            if (row.grid()) {
-                // The featured tile at the front, then tiles around and under it, as many across
-                // as the window takes; See all for the rest.
-                int span = topSpan;
-                int first = span > 0 ? 1 : 0;
-                int rest = span > 0 && span < columns ? columns - span : columns;
-                int count = Math.min(row.servers().size(), first + rest * 2);
-                int featW = span * cardW + (span - 1) * GAP;
-                int featH = CARD_H * 2 + GAP;
-                if (y + ROW_TITLE_H + bandH >= gridY - gridH && y <= gridY + gridH * 2) {
-                    for (int i = 0; i < count; i++) {
-                        boolean big = i < first;
-                        Artwork.prefetch(row.servers().get(i), big ? featW : cardW, big, true);
-                    }
-                }
-                if (onScreen) {
-                    drawRowTitle(g, row, y);
-                    String more = "See all " + fmt(row.source().total() + (featured != null && featured.hero() != null ? 1 : 0));
-                    seeAllW = font.width(more);
-                    seeAllX = innerX + innerW - seeAllW;
-                    seeAllY = y + (ROW_TITLE_H - 4 - 8) / 2 + 2;
-                    boolean hover = inGrid && inside(mouseX, mouseY, seeAllX, seeAllY - 2, seeAllW, 12);
-                    g.text(font, more, seeAllX, seeAllY, hover ? WHITE : GRAY);
-                    if (first > 0 && count > 0) {
-                        Card card = new Card(row.servers().get(0), innerX, stripY, featW, featH, true, row.id(), 0);
-                        cards.add(card);
-                        if (stripY + featH >= gridY && stripY <= gridY + gridH) {
-                            impression(card);
-                            drawFeatured(g, card, mouseX, mouseY);
-                        }
-                    }
-                    for (int i = first; i < count; i++) {
-                        int j = i - first;
-                        int col = span > 0 && span < columns ? span + j % rest : j % columns;
-                        int line = j / rest + (span == columns ? 2 : 0);
-                        int x = innerX + col * (cardW + GAP);
-                        int ty = stripY + line * (CARD_H + GAP);
-                        Card card = new Card(row.servers().get(i), x, ty, cardW, CARD_H, false, row.id(), i);
-                        cards.add(card);
-                        if (ty + CARD_H < gridY || ty > gridY + gridH) {
-                            continue;
-                        }
-                        impression(card);
-                        if (inGrid && inside(mouseX, mouseY, x, ty, cardW, CARD_H)) {
-                            Artwork.prefetch(card.server(), innerW, true, true);
-                        }
-                        drawCard(g, card, i, mouseX, mouseY);
-                    }
-                }
-                y += ROW_TITLE_H + bandH + ROW_GAP;
-                continue;
-            }
+            int cardH = row.cardH();
+            boolean onScreen = stripY + cardH >= gridY && y <= gridY + gridH;
 
             StripScroll ss = scrollOf(row);
             int max = rowMaxScroll(row);
             ss.target = clamp(Math.round(ss.target), 0, max);
-            // Within two screens of the end of what is loaded, and more to come: ask now, so
-            // the strip has grown by the time the player gets there.
             if (ss.target + innerW * 2 >= max + innerW) {
                 loadMore(row.source());
             }
-            // Ease towards the target: a third of the way each frame, snapping when close.
             float diff = ss.target - ss.current;
             ss.current = Math.abs(diff) < 0.5f ? ss.target : ss.current + diff * 0.35f;
 
             int cw = row.cardW();
-            int cardH = row.cardH();
             strips.add(new Strip(r, innerX, stripY, innerW, cardH, max));
-            // Art for what is a screen away, down the page or along the strip, so it is loaded
-            // by the time it scrolls in rather than when it does.
             if (y + ROW_TITLE_H + cardH >= gridY - gridH && y <= gridY + gridH * 2) {
                 prefetchStrip(row, ss, row.compact());
             }
             if (onScreen) {
-                drawRowTitle(g, row, y);
+                drawRowTitle(g, row, y, mouseX, mouseY);
                 g.enableScissor(innerX, stripY, innerX + innerW, stripY + cardH);
                 int offset = Math.round(ss.current);
                 for (int i = 0; i < row.servers().size(); i++) {
@@ -2288,43 +2804,456 @@ public class FeaturedScreen extends Screen {
                     cards.add(card);
                     impression(card);
                     if (!card.compact() && inGrid && inside(mouseX, mouseY, x, stripY, cw, cardH)) {
-                        // Pointing at a card is the moment before opening it: fetch its page art.
                         Artwork.prefetch(card.server(), innerW, true, true);
                     }
                     if (card.compact()) {
                         drawCompactCard(g, card, i, mouseX, mouseY);
                     } else {
-                        drawCard(g, card, i, mouseX, mouseY);
+                        drawCard(g, card, i, mouseX, mouseY, true);
                     }
                 }
                 g.disableScissor();
-
-                if (max > 0) {
-                    Strip strip = strips.get(strips.size() - 1);
-                    drawArrow(g, strip.backX(), strip.arrowY(), false, ss.target > 0,
-                            inGrid && inside(mouseX, mouseY, strip.backX(), strip.arrowY(), ARROW_W, ARROW_H));
-                    drawArrow(g, strip.forwardX(), strip.arrowY(), true, ss.target < max || !row.source().exhausted(),
-                            inGrid && inside(mouseX, mouseY, strip.forwardX(), strip.arrowY(), ARROW_W, ARROW_H));
-                }
             }
             y += ROW_TITLE_H + cardH + ROW_GAP;
         }
 
-        // Under the last strip, where a reader who scrolled the whole page ends up: how many
-        // servers there are. The play stats switch lives in Settings.
         String online = onlineCount();
         if (online != null) {
-            int footY = y - ROW_GAP + 6;
+            int footY = y - ROW_GAP + 8;
             if (footY + 8 >= gridY && footY <= gridY + gridH) {
-                g.text(font, online, innerX + (innerW - font.width(online)) / 2, footY, DARK_GRAY, false);
+                g.text(font, online, innerX + (innerW - font.width(online)) / 2, footY, MUTED_DIM, false);
             }
         }
     }
 
-    /** A row's title at 1.5x, in the plain font with its shadow, as the concept had it. */
-    private void drawRowTitle(GuiGraphicsExtractor g, Row row, int y) {
-        int titleH = Math.round(8 * ROW_TITLE_SCALE);
-        textScaled(g, row.label(), innerX, y + (ROW_TITLE_H - 4 - titleH) / 2, ROW_TITLE_SCALE, WHITE);
+    /** A row's title in small capitals, its subtitle quieter beside it, See all at the right. */
+    private void drawRowTitle(GuiGraphicsExtractor g, Row row, int y, int mouseX, int mouseY) {
+        int ty = y + (ROW_TITLE_H - 4 - 8) / 2 + 1;
+        int right = innerX + innerW;
+        if (!row.compact()) {
+            String more = tiny("See all");
+            int w = font.width(more) + 3 + Icons.ARROW.w();
+            int x = right - w;
+            boolean hover = inside(mouseX, mouseY, x, ty - 2, w, 12);
+            g.text(font, more, x, ty, hover ? WHITE : 0xFFCFD6D1, false);
+            Icons.ARROW.draw(g, x + w - Icons.ARROW.w(), ty, hover ? WHITE : 0xFFCFD6D1);
+            links.add(new Link("seeall:" + row.id(), x, ty - 2, w, 12));
+            right = x - 10;
+        }
+        String title = tiny(row.label().getString());
+        g.text(font, title, innerX, ty, WHITE, true);
+        if (row.subtitle() != null && !row.subtitle().isBlank()) {
+            int sx = innerX + font.width(title) + 7;
+            String sub = truncate(tiny(row.subtitle()), right - sx);
+            g.text(font, sub, sx, ty, MUTED_DIM, false);
+        }
+    }
+
+    // ---- the carousel ---------------------------------------------------
+
+    /** The servers the carousel shows when the API doesn't pick any. */
+    private static final String[] CAROUSEL_FALLBACK = {"donutsmp", "hypixel", "minehut", "funtime", "manacube", "minemen"};
+    /** How long the carousel rests on a page before moving on by itself. */
+    private static final long CAROUSEL_REST_MS = 7000;
+
+    private List<Featured.Slot> carouselSlots() {
+        if (featured == null) {
+            return List.of();
+        }
+        if (!featured.carousel().isEmpty()) {
+            return featured.carousel();
+        }
+        List<Featured.Slot> out = new ArrayList<>();
+        for (String slug : CAROUSEL_FALLBACK) {
+            TrackedServer s = serverFor(slug);
+            if (s != null) {
+                out.add(new Featured.Slot(s, false));
+            }
+        }
+        return out;
+    }
+
+    /** Eases the carousel towards its target and moves it on by itself while nobody is on it. */
+    /** Development only: holds the carousel mid-slide for a screenshot. */
+    private boolean devCarouselFrozen;
+
+    private void tickCarousel(int mouseX, int mouseY) {
+        int n = carousel.size();
+        if (n == 0 || devCarouselFrozen) {
+            return;
+        }
+        boolean over = !carouselRect.isEmpty() && inside(contentX(mouseX, mouseY), contentY(mouseY),
+                carouselRect.get(0), carouselRect.get(1), carouselRect.get(2), carouselRect.get(3));
+        long now = Util.getMillis();
+        if (over || detail.active() || press != null) {
+            carouselMovedAt = now;
+        } else if (n > 3 && now - carouselMovedAt > CAROUSEL_REST_MS) {
+            carouselTarget++;
+            carouselMovedAt = now;
+        }
+        float diff = carouselTarget - carouselPos;
+        carouselPos = Math.abs(diff) < 0.002f ? carouselTarget : carouselPos + diff * 0.16f;
+    }
+
+    private void moveCarousel(int by) {
+        carouselTarget += by;
+        carouselMovedAt = Util.getMillis();
+    }
+
+    /** Which slot is first on screen now, 0 to n-1. */
+    private int carouselIndex() {
+        return carousel.isEmpty() ? 0 : Math.floorMod(Math.round(carouselPos), carousel.size());
+    }
+
+    /**
+     * Three tiles in the content's width, the ones either side peeking in at its ends and
+     * fading out towards its edges. It loops round, and moves on by itself.
+     */
+    private void drawCarousel(GuiGraphicsExtractor g, int y, int mouseX, int mouseY) {
+        int n = carousel.size();
+        int tw = carouselTileW;
+        int th = carouselTileH;
+        int pitch = tw + GAP;
+        carouselRect.clear();
+        carouselRect.addAll(List.of(innerX, y, innerW, th));
+        // Every slot's art starts loading now, so a tile coming round has it ready.
+        for (Featured.Slot slot : carousel) {
+            Artwork.prefetch(slot.server(), tw, true, true);
+        }
+        int base = (int) Math.floor(carouselPos);
+        float frac = carouselPos - base;
+        for (int k = -1; k <= 3; k++) {
+            int idx = Math.floorMod(base + k, n);
+            Featured.Slot slot = carousel.get(idx);
+            int x = Math.round(carouselL + (k - frac) * pitch);
+            if (x + tw <= innerX || x >= innerX + innerW) {
+                continue;
+            }
+            int inL = Math.max(x, carouselL);
+            int inR = Math.min(x + tw, carouselR);
+            boolean hovered = inR > inL && inside(mouseX, mouseY, inL, y, inR - inL, th);
+            if (inR > inL) {
+                // The part inside the content: the art at full strength, clipped to it.
+                g.enableScissor(inL, y, inR, y + th);
+                Card card = new Card(slot.server(), x, y, tw, th, false, "carousel", idx);
+                if (x >= carouselL - 1 && x + tw <= carouselR + 1) {
+                    cards.add(card);
+                    impression(card);
+                }
+                drawCarouselArt(g, slot, x, y, tw, th, hovered);
+                g.disableScissor();
+            }
+            // The peeks at the ends: the same art, fading out towards the content's edge from full
+            // strength, so a tile slides across without a seam.
+            if (x < carouselL) {
+                drawCarouselPeek(g, slot.server(), x, y, tw, th, Math.max(x, innerX), Math.min(x + tw, carouselL));
+            }
+            if (x + tw > carouselR) {
+                drawCarouselPeek(g, slot.server(), x, y, tw, th, Math.max(x, carouselR), Math.min(x + tw, innerX + innerW));
+            }
+            // Icon, name and counts: whole where the art is, and in the peeks fading with it,
+            // a thin slice at a time, so a tile looks the same wherever it is.
+            if (inR > inL) {
+                g.enableScissor(inL, y, inR, y + th);
+                drawCarouselInfo(g, slot, x, y, tw, th, 1f, hovered, mouseX, mouseY);
+                g.disableScissor();
+            }
+            peekInfo(g, slot, x, y, tw, th, Math.max(x, innerX), Math.min(x + tw, carouselL));
+            peekInfo(g, slot, x, y, tw, th, Math.max(x, carouselR), Math.min(x + tw, innerX + innerW));
+        }
+        // Clicking a peeking tile moves the carousel that way.
+        links.add(new Link("carousel:prev", innerX, y, carouselL - innerX, th));
+        links.add(new Link("carousel:next", carouselR, y, innerX + innerW - carouselR, th));
+    }
+
+    /** How strongly the peek shows at {@code mid}: nothing at the content's edge, whole by the tiles. */
+    private float peekAlpha(float mid) {
+        float a = mid < carouselL
+                ? (mid - innerX) / (float) (carouselL - innerX)
+                : (innerX + innerW - mid) / (float) (innerX + innerW - carouselR);
+        return Math.max(0f, Math.min(1f, a));
+    }
+
+    private void peekInfo(GuiGraphicsExtractor g, Featured.Slot slot, int x, int y, int w, int h, int from, int to) {
+        for (int sx = from; sx < to; sx += 2) {
+            int ex = Math.min(to, sx + 2);
+            float a = peekAlpha((sx + ex) / 2f);
+            if (a < 0.04f) {
+                continue;
+            }
+            g.enableScissor(sx, y, ex, y + h);
+            drawCarouselInfo(g, slot, x, y, w, h, a, false, -1, -1);
+            g.disableScissor();
+        }
+    }
+
+    private void drawCarouselArt(GuiGraphicsExtractor g, Featured.Slot slot, int x, int y, int w, int h, boolean hovered) {
+        TrackedServer s = slot.server();
+        ServerData ping = liveFor(s);
+        int r = RADIUS + 1;
+        RemoteTextures.Tex banner = Artwork.banner(s, w, true);
+        if (banner != null) {
+            blitCover(g, banner, x, y, w, h, 0f, 1f, r, true, true);
+        } else {
+            int accent = Artwork.accent(s, ping);
+            Round.fill(g, x, y, w, h, r, accent == 0 ? 0xFF1C2320 : shade(accent, 0.55f));
+        }
+        if (banner != null) {
+            Round.fillLikeImage(g, x, y + h - CAROUSEL_BAND, w, CAROUSEL_BAND, r, 0xB80C100E, false, true);
+        } else {
+            Round.fill(g, x, y + h - CAROUSEL_BAND, w, CAROUSEL_BAND, r, 0xB80C100E, false, true);
+        }
+        if (hovered) {
+            Round.outline(g, x, y, w, h, r, 0xCCFFFFFF);
+        }
+    }
+
+    private static final int CAROUSEL_BAND = 26;
+
+    /** A tile's icon, name and counts, at {@code a} opacity. */
+    private void drawCarouselInfo(GuiGraphicsExtractor g, Featured.Slot slot, int x, int y, int w, int h, float a,
+                                  boolean hovered, int mouseX, int mouseY) {
+        TrackedServer s = slot.server();
+        ServerData ping = liveFor(s);
+        int al = Math.round(a * 255) << 24;
+        int band = CAROUSEL_BAND;
+        if (Artwork.banner(s, w, true) == null) {
+            // No art: the icon, large, stands in for it.
+            int big = Math.min(40, h / 2) / 4 * 4;
+            drawIconFaded(g, s, ping, x + (w - big) / 2, y + (h - band - big) / 2, big, a);
+        }
+        if (slot.sponsored()) {
+            int sx = x + w - 15;
+            Round.fill(g, sx, y + 4, 11, 11, 2, (Math.round(a * 0xB8) << 24) | 0x0C100E);
+            g.text(font, "\u2605", sx + 2, y + 6, al | (GOLD & 0xFFFFFF), false);
+        }
+        int icon = 18;
+        int ix = x + 5;
+        int iy = y + h - band + (band - icon) / 2;
+        drawIconFaded(g, s, ping, ix, iy, icon, a);
+        int tx = ix + icon + 6;
+        int room = x + w - 6 - tx;
+        drawNameAndFlag(g, s, tx, iy, room, al | 0xFFFFFF, al | 0xFFFFFF);
+        // Second line: the count, and the hearts and comments at the right end of it.
+        Social.Counts social = Social.of(s);
+        int right = x + w - 6;
+        String count = onlineText(s, ping);
+        String bare = count.replace(" " + tiny("online"), "");
+        boolean withPerson = true;
+        if (social != null) {
+            // The player count comes first: the comments make way for it, then the hearts.
+            String hearts = compact(social.hearts());
+            String comments = compact(social.comments());
+            int heartsW = Icons.HEART_ADVANCE + font.width(hearts) + 6;
+            int commentsW = 10 + font.width(comments) + 6;
+            int need = font.width(bare);
+            int avail = right - tx;
+            // What gives way when the line is tight: the comments, then the person, then the hearts.
+            boolean withHearts = need + heartsW <= avail;
+            withPerson = need + Icons.PERSON_ADVANCE + (withHearts ? heartsW : 0) <= avail;
+            boolean withComments = withHearts && withPerson && need + Icons.PERSON_ADVANCE + heartsW + commentsW <= avail;
+            int cx = right;
+            if (withComments) {
+                cx = right - font.width(comments);
+                g.text(font, comments, cx, iy + 10, al | 0xE6EBE7, false);
+                drawBubble(g, cx - 10, iy + 10, al | 0xCFD6D1);
+                cx -= 16;
+            }
+            if (withHearts) {
+                int hx = cx - font.width(hearts);
+                g.text(font, hearts, hx, iy + 10, al | 0xE6EBE7, false);
+                Icons.HEART.draw(g, hx - Icons.HEART_ADVANCE, iy + 9, al | 0xFFFFFF);
+                right = hx - Icons.HEART_ADVANCE - 6;
+            }
+        }
+        int px = withPerson ? Icons.PERSON_ADVANCE : 0;
+        if (px + font.width(count) > right - tx) {
+            count = bare;
+        }
+        if (withPerson) {
+            Icons.PERSON.draw(g, tx, iy + 9, al | 0xD0D6D2);
+        }
+        g.text(font, truncate(count, right - tx - px), tx + px, iy + 10, al | (MUTED & 0xFFFFFF), false);
+        if (hovered && a > 0.9f && inside(mouseX, mouseY, tx, iy, room, 18)) {
+            g.setComponentTooltipForNextFrame(font, tooltipFor(s, ping), FeaturedScreen.tipX(mouseX), FeaturedScreen.tipY(mouseY));
+        }
+    }
+
+    /** {@link #drawIcon} at some opacity; while fading the corners are left square. */
+    private void drawIconFaded(GuiGraphicsExtractor g, TrackedServer s, ServerData ping, int x, int y, int size, float a) {
+        if (a >= 0.99f) {
+            drawIcon(g, s, ping, x, y, size, 1);
+            return;
+        }
+        RemoteTextures.Tex icon = Artwork.icon(s, ping);
+        if (icon != null) {
+            g.blit(RenderPipelines.GUI_TEXTURED, icon.id(), x, y, 0f, 0f, size, size, size, size, (Math.round(a * 255) << 24) | 0xFFFFFF);
+        }
+    }
+
+    /**
+     * A tile's art in the margin, cut into thin columns that each get more see-through towards
+     * the screen's edge, as a CSS mask would fade it. Only columns between {@code from} and
+     * {@code to} are drawn.
+     */
+    private void drawCarouselPeek(GuiGraphicsExtractor g, TrackedServer s, int x, int y, int w, int h, int from, int to) {
+        if (to <= from) {
+            return;
+        }
+        RemoteTextures.Tex banner = Artwork.banner(s, w, true);
+        int accent = Artwork.accent(s, liveFor(s));
+        int plain = accent == 0 ? 0xFF1C2320 : shade(accent, 0.55f);
+        int fadeStart = innerX;
+        int fadeEnd = carouselL;
+        int rightFadeStart = innerX + innerW;
+        int rightFadeEnd = carouselR;
+        // The cover crop of the whole tile, in texels.
+        float u0 = 0f, u1 = 1f, v0 = 0f, v1 = 1f;
+        if (banner != null) {
+            float texAspect = banner.width() / (float) banner.height();
+            float slotAspect = w / (float) h;
+            if (texAspect > slotAspect) {
+                float visible = slotAspect / texAspect;
+                u0 = (1f - visible) / 2f;
+                u1 = u0 + visible;
+            } else {
+                float visible = texAspect / slotAspect;
+                v0 = (1f - visible) / 2f;
+                v1 = v0 + visible;
+            }
+        }
+        // In real pixels, one column at a time, so the fade is smooth; the corners are cut by one
+        // GUI pixel like everything else's.
+        int sc = Math.max(1, minecraft.getWindow().getGuiScale());
+        int left = x * sc;
+        int right = (x + w) * sc;
+        int top = y * sc;
+        int bottom = (y + h) * sc;
+        int bandTop = (y + h - 26) * sc;
+        g.pose().pushMatrix();
+        g.pose().scale(1f / sc, 1f / sc);
+        for (int px = from * sc; px < to * sc; ) {
+            int edge = Math.min(px - left, right - 1 - px);
+            int ex;
+            int inset = 0;
+            // One real pixel per column: the fade and the corners both come out smooth.
+            ex = px + 1;
+            if (edge < sc) {
+                // The corner pixel cut out, as Round does it.
+                inset = sc;
+            }
+            ex = Math.min(ex, to * sc);
+            float mid = (px + ex) / 2f / sc;
+            float a = mid < carouselL
+                    ? (mid - fadeStart) / (float) (fadeEnd - fadeStart)
+                    : (rightFadeStart - mid) / (float) (rightFadeStart - rightFadeEnd);
+            a = Math.max(0f, Math.min(1f, a));
+            if (a > 0.01f) {
+                int alpha = Math.round(a * 255) << 24;
+                int y0 = top + inset;
+                int y1 = bottom - inset;
+                if (banner != null) {
+                    float fu0 = u0 + (u1 - u0) * (px - left) / (float) (right - left);
+                    float fu1 = u0 + (u1 - u0) * (ex - left) / (float) (right - left);
+                    float fv0 = v0 + (v1 - v0) * inset / (float) (bottom - top);
+                    float fv1 = v1 - (v1 - v0) * inset / (float) (bottom - top);
+                    // The texture's size is given K times over so the whole-number slice widths
+                    // this blit takes are exact to a K-th of a texel; rounding them to whole
+                    // texels is what striped the fade.
+                    int k = 256;
+                    int texW = banner.width() * k;
+                    int texH = banner.height() * k;
+                    int tuw = Math.max(1, Math.round((fu1 - fu0) * texW));
+                    int tvh = Math.max(1, Math.round((fv1 - fv0) * texH));
+                    g.blit(RenderPipelines.GUI_TEXTURED, banner.id(), px, y0, fu0 * texW, fv0 * texH,
+                            ex - px, y1 - y0, tuw, tvh, texW, texH, alpha | 0xFFFFFF);
+                } else {
+                    g.fill(px, y0, ex, y1, alpha | (plain & 0xFFFFFF));
+                }
+                g.fill(px, Math.max(bandTop, y0), ex, y1, (Math.round(a * 0xB8) << 24) | 0x0C100E);
+            }
+            px = ex;
+        }
+        g.pose().popMatrix();
+    }
+
+    // ---- chips ----------------------------------------------------------
+
+    /** The genre chips after All, in this order, as far as the API has the row. */
+    private static final String[][] CHIPS = {
+            {"smp", "SMP"}, {"minigames", "Minigames"}, {"pvp", "PvP"}, {"skyblock", "Skyblock"},
+            {"lifesteal", "Lifesteal"}, {"prison", "Prison"}, {"factions", "Factions"},
+            {"anarchy", "Anarchy"}, {"creative", "Creative"}, {"rpg", "RPG"}, {"earth", "Earth"}};
+
+    /** A genre's grid shows the chips above it; See all on Top and the tabs don't. */
+    private boolean chipsInGrid() {
+        return tab == Tab.DISCOVER && seeAll && seeAllRow != null && query.isBlank() && featured != null;
+    }
+
+    /**
+     * All with the server count, then a chip per genre that opens it as a grid. On the front
+     * page the carousel's arrows and page bars sit at the right end of the same row.
+     */
+    private void drawChips(GuiGraphicsExtractor g, int y, int mouseX, int mouseY, boolean withCarousel) {
+        int right = innerX + innerW;
+        if (withCarousel && carousel.size() > 1) {
+            int n = carousel.size();
+            int arrow = CHIPS_H;
+            int barW = 10;
+            int barsW = n * barW + (n - 1) * 3;
+            int nextX = right - arrow;
+            int barsX = nextX - 8 - barsW;
+            int prevX = barsX - 8 - arrow;
+            drawChipArrow(g, prevX, y, false, mouseX, mouseY);
+            drawChipArrow(g, nextX, y, true, mouseX, mouseY);
+            links.add(new Link("carousel:prev", prevX, y, arrow, arrow));
+            links.add(new Link("carousel:next", nextX, y, arrow, arrow));
+            int current = carouselIndex();
+            for (int i = 0; i < n; i++) {
+                int bx = barsX + i * (barW + 3);
+                g.fill(bx, y + CHIPS_H / 2 - 1, bx + barW, y + CHIPS_H / 2 + 1, i == current ? 0xFFE6EBE7 : 0x40FFFFFF);
+                links.add(new Link("carousel:" + i, bx, y + 2, barW, CHIPS_H - 4));
+            }
+            right = prevX - 8;
+        }
+        int x = innerX;
+        String all = tiny("All") + " · " + fmt(onlineTotal());
+        boolean allOn = !seeAll || seeAllRow == null;
+        x = drawChipPill(g, x, y, all, allOn, "chip:all", right, mouseX, mouseY);
+        if (featured == null) {
+            return;
+        }
+        for (String[] chip : CHIPS) {
+            if (rowSource(chip[0]) == null) {
+                continue;
+            }
+            int next = drawChipPill(g, x, y, tiny(chip[1]), seeAll && chip[0].equals(seeAllRow), "chip:" + chip[0], right, mouseX, mouseY);
+            if (next == x) {
+                break;
+            }
+            x = next;
+        }
+    }
+
+    /** One chip; returns where the next goes, or {@code x} unchanged when it doesn't fit. */
+    private int drawChipPill(GuiGraphicsExtractor g, int x, int y, String label, boolean on, String action, int right, int mouseX, int mouseY) {
+        int w = font.width(label) + 14;
+        if (x + w > right) {
+            return x;
+        }
+        boolean hover = inside(mouseX, mouseY, x, y, w, CHIPS_H);
+        Round.fill(g, x, y, w, CHIPS_H, 3, on ? 0x29ECF0ED : hover ? PANEL_HOVER : PANEL);
+        Round.outline(g, x, y, w, CHIPS_H, 3, on ? 0xFFF0F2F1 : hover ? 0x40FFFFFF : 0x14FFFFFF);
+        drawTinyWithDigits(g, label, x + 7, tinyY(y, CHIPS_H), on || hover ? WHITE : 0xFFCFD6D1);
+        links.add(new Link(action, x, y, w, CHIPS_H));
+        return x + w + 4;
+    }
+
+    private void drawChipArrow(GuiGraphicsExtractor g, int x, int y, boolean right, int mouseX, int mouseY) {
+        boolean hover = inside(mouseX, mouseY, x, y, CHIPS_H, CHIPS_H);
+        Round.fill(g, x, y, CHIPS_H, CHIPS_H, 3, hover ? PANEL_HOVER : PANEL);
+        Round.outline(g, x, y, CHIPS_H, CHIPS_H, 3, hover ? 0x8CFFFFFF : 0x14FFFFFF);
+        (right ? Icons.ARROW : Icons.ARROW_LEFT).draw(g, x + (CHIPS_H - 7) / 2 + (right ? 1 : 0), y + (CHIPS_H - 7) / 2, hover ? WHITE : 0xFFCFD6D1);
     }
 
     // ------------------------------------------------------------------
@@ -2333,6 +3262,12 @@ public class FeaturedScreen extends Screen {
 
     /** A head as laid out this frame; {@code id} null is the Add tile. */
     record FriendHit(int x, int y, int w, int h, UUID id) {
+    }
+
+    /** The friends strip shows once there is someone in it, or a request waiting. */
+    private boolean showFriends() {
+        Friends.Snapshot snap = Friends.snapshot();
+        return !rows.isEmpty() && (!snap.friends().isEmpty() || !snap.incoming().isEmpty());
     }
 
     /** The names of friends on this server. */
@@ -2376,7 +3311,7 @@ public class FeaturedScreen extends Screen {
         return null;
     }
 
-    /** Opens a server's page from a friend's head, the icon growing out of the head. */
+    /** Opens a server's page from a friend's head. */
     void openServer(TrackedServer s, FriendHit from) {
         selected = s;
         detail.open(new Card(s, from.x() + (from.w() - HEAD) / 2, from.y(), HEAD, HEAD, false, "friends", 0));
@@ -2426,48 +3361,40 @@ public class FeaturedScreen extends Screen {
         Friends.Snapshot snap = Friends.snapshot();
         List<Friends.Friend> friends = snap.friends();
         int slots = Math.max(1, (innerW + GAP) / (FRIEND_W + GAP));
-        // The heads line up with the rows under them: the first square on the page's left edge,
-        // and on a full row the last one on its right edge, the rest spread evenly between.
         int step = slots > 1 ? (innerW - HEAD) / (slots - 1) : 0;
         String tip = null;
         for (int i = -1; i < Math.min(friends.size(), slots - 1); i++) {
             int hx = innerX + (i + 1) * step;
-            // The tile is wider than the head so the name fits; it stays inside the page.
             int x = clamp(hx - (FRIEND_W - HEAD) / 2, innerX, innerX + innerW - FRIEND_W);
             if (i < 0) {
-                // With nobody added yet, a line beside the Add tile says what the row is for,
-                // and clicking it opens Add too.
                 String hint = friends.isEmpty() ? "Add friends to see which servers they're on." : null;
                 int hintX = hx + HEAD + 10;
                 int hintRoom = innerX + innerW - hintX;
                 int hitW = hint != null && hintRoom > 40 ? Math.min(hintRoom, font.width(hint)) + (hintX - x) : FRIEND_W;
                 boolean hover = inGrid && inside(mouseX, mouseY, x, y, hitW, stripH);
                 friendHits.add(new FriendHit(x, y, hitW, stripH, null));
-                // Add: an empty dashed square with a plus, and how many requests are waiting.
                 boolean lit = hover || friendsPanel.mode() == FriendsPanel.Mode.ADD;
-                if (lit) {
-                    Round.fill(g, hx, y, HEAD, HEAD, RADIUS + 1, TILE_BG);
-                }
-                Round.dashed(g, hx, y, HEAD, HEAD, RADIUS + 1, lit ? WHITE : 0xFF5A5A62);
-                int mid = HEAD / 2;
-                g.fill(hx + mid - 1, y + mid - 7, hx + mid + 1, y + mid + 7, lit ? WHITE : GRAY);
-                g.fill(hx + mid - 7, y + mid - 1, hx + mid + 7, y + mid + 1, lit ? WHITE : GRAY);
+                // A head-sized tile like the friends' own, with the add-a-friend icon twice its usual size.
+                Round.fill(g, hx, y, HEAD, HEAD, RADIUS + 1, lit ? 0xFF2A322D : 0xFF1C2320);
+                Round.outline(g, hx, y, HEAD, HEAD, RADIUS + 1, lit ? 0xFF7A847E : 0xFF3A433E);
+                // Centred on the person (texel column 6), so the plus hangs off its shoulder.
+                Icons.ADD_PERSON.drawCentered(g, hx, y, HEAD, HEAD, lit ? 0xFFFFFFFF : 0xFFD2D8D4, 2, 6f);
                 int waiting = snap.incoming().size();
                 if (waiting > 0) {
                     String n = waiting > 9 ? "9+" : String.valueOf(waiting);
                     int bw = Math.max(11, font.width(n) + 5);
                     int bx = hx + HEAD - bw + 4;
                     int by = y - 4;
-                    Round.fill(g, bx - 2, by - 2, bw + 4, 15, 4, PAGE_BG);
                     Round.fill(g, bx, by, bw, 11, 3, RED);
                     g.text(font, n, bx + (bw - font.width(n) + 1) / 2, by + 2, WHITE);
                 }
-                centredOn(g, "Add", hx + HEAD / 2, y + HEAD + 4, WHITE, true);
+                centredOn(g, tiny("Add"), hx + HEAD / 2, y + HEAD + 4, WHITE, true);
+                centredOn(g, tiny("Friends"), hx + HEAD / 2, y + HEAD + 4 + FRIENDS_SUB_H, WHITE, true);
                 if (waiting > 0) {
-                    centredOn(g, waiting + " new", hx + HEAD / 2, y + HEAD + 14, GRAY, false);
+                    centredOn(g, tiny(waiting + " new"), hx + HEAD / 2, y + HEAD + 14, MUTED, false);
                 }
                 if (hint != null && hintRoom > 40) {
-                    g.text(font, truncate(hint, hintRoom), hintX, y + (HEAD - 8) / 2, hover ? WHITE : GRAY, false);
+                    g.text(font, truncate(hint, hintRoom), hintX, y + (HEAD - 8) / 2, hover ? WHITE : MUTED, false);
                 }
                 if (hover && !friendsPanel.open()) {
                     tip = waiting == 1 ? "1 friend request" : waiting > 1 ? waiting + " friend requests" : "Add a friend by their Minecraft name";
@@ -2481,35 +3408,32 @@ public class FeaturedScreen extends Screen {
             boolean online = f.online();
             RemoteTextures.Tex head = RemoteTextures.get("head:" + f.name(), "https://mc-heads.net/avatar/" + f.name() + "/64");
             if (head != null) {
-                g.blit(RenderPipelines.GUI_TEXTURED, head.id(), hx, y, 0f, 0f, HEAD, HEAD, HEAD, HEAD);
+                Round.image(g, head.id(), hx, y, HEAD, HEAD, 0f, 1f, 0f, 1f, RADIUS + 1, true, true);
                 if (!online) {
-                    g.fill(hx, y, hx + HEAD, y + HEAD, 0xA0101012);
+                    Round.fill(g, hx, y, HEAD, HEAD, RADIUS + 1, 0xA0101012);
                 }
-                Round.mask(g, hx, y, HEAD, HEAD, RADIUS + 1, PAGE_BG);
             } else {
-                Round.fill(g, hx, y, HEAD, HEAD, RADIUS + 1, TILE_BG);
+                Round.fill(g, hx, y, HEAD, HEAD, RADIUS + 1, PANEL);
             }
             if (hover || f.id().equals(friendsPanel.menuFor())) {
                 Round.outline(g, hx - 1, y - 1, HEAD + 2, HEAD + 2, RADIUS + 2, WHITE);
             }
             if (on != null) {
-                // Where they are: the server's icon in the corner, ringed in the page colour.
                 int badge = 15;
                 int bx = hx + HEAD - badge + 3;
                 int by = y + HEAD - badge + 3;
-                Round.fill(g, bx - 2, by - 2, badge + 4, badge + 4, 4, PAGE_BG);
-                drawIcon(g, on, liveFor(on), bx, by, badge, PAGE_BG);
+                Round.fill(g, bx - 2, by - 2, badge + 4, badge + 4, 4, 0xFF0F1311);
+                drawIcon(g, on, liveFor(on), bx, by, badge, 1);
             } else if (online) {
-                // Playing somewhere that isn't listed: just a green dot.
                 int dot = 8;
                 int bx = hx + HEAD - dot + 2;
                 int by = y + HEAD - dot + 2;
-                Round.fill(g, bx - 2, by - 2, dot + 4, dot + 4, 3, PAGE_BG);
-                Round.fill(g, bx, by, dot, dot, 2, GREEN);
+                Round.fill(g, bx - 2, by - 2, dot + 4, dot + 4, 3, 0xFF0F1311);
+                Round.fill(g, bx, by, dot, dot, 2, DOT_GREEN);
             }
-            centredOn(g, truncate(f.name(), FRIEND_W), hx + HEAD / 2, y + HEAD + 4, online ? WHITE : GRAY, true);
+            centredOn(g, truncate(f.name(), FRIEND_W), hx + HEAD / 2, y + HEAD + 4, online ? WHITE : MUTED, true);
             centredOn(g, truncate(on != null ? on.name() : online ? "Playing" : "Offline", FRIEND_W),
-                    hx + HEAD / 2, y + HEAD + 14, online ? GRAY : DARK_GRAY, false);
+                    hx + HEAD / 2, y + HEAD + 14, online ? MUTED : MUTED_DIM, false);
             if (hover && !friendsPanel.open()) {
                 tip = on != null ? f.name() + " is on " + on.name() + ". Click to see it, right-click for more."
                         : online ? f.name() + " is on a server that isn't listed. Right-click for more."
@@ -2548,7 +3472,15 @@ public class FeaturedScreen extends Screen {
     }
 
     private boolean overNotice(double mx, double my) {
-        return noticeShowing && inside(mx, my, gridX, screenBottom() - NOTICE_H, gridW, NOTICE_H);
+        return noticeShowing && !detail.active() && inside(mx, my, noticeX(), noticeY(), NOTICE_W, NOTICE_H);
+    }
+
+    private int noticeX() {
+        return width - NOTICE_W - 8;
+    }
+
+    private int noticeY() {
+        return screenBottom() - NOTICE_H - 8;
     }
 
     /** The first-open notice: what the mod shares and the three things one can do about it. */
@@ -2556,31 +3488,22 @@ public class FeaturedScreen extends Screen {
         if (!noticeShowing) {
             return;
         }
-        int top = screenBottom() - NOTICE_H;
-        g.fill(gridX, top, gridX + gridW, screenBottom(), 0xE0000000);
-        g.fill(gridX, top, gridX + gridW, top + 1, 0x40FFFFFF);
-        g.text(font, Component.literal("The Discovery mod shares play stats").withStyle(ChatFormatting.BOLD), innerX, top + 7, WHITE);
-        String line = "Which servers you join and for how long, under your username.";
-        g.text(font, truncate(line, innerW), innerX, top + 19, GRAY);
-    }
-
-    /** A strip arrow: a small dark square with a pixel chevron, greyed out at the end. */
-    private void drawArrow(GuiGraphicsExtractor g, int x, int y, boolean forward, boolean enabled, boolean hovered) {
-        Round.fill(g, x, y, ARROW_W, ARROW_H, 3, enabled && hovered ? TILE_HOVER : TILE_BG);
-        if (enabled && hovered) {
-            Round.outline(g, x, y, ARROW_W, ARROW_H, 3, WHITE);
-        }
-        int color = !enabled ? 0xFF55555C : hovered ? WHITE : 0xFFD0D0D0;
-        int cx = x + (ARROW_W - 3) / 2;
-        int cy = y + (ARROW_H - 5) / 2;
-        for (int row = 0; row < 5; row++) {
-            int col = row <= 2 ? row : 4 - row;
-            int px = forward ? cx + col : cx + 2 - col;
-            g.fill(px, cy + row, px + 1, cy + row + 1, color);
+        int x = noticeX();
+        int y = noticeY();
+        Round.fill(g, x, y, NOTICE_W, NOTICE_H, RADIUS, 0xFF0C100E);
+        int tx = x + NOTICE_PAD;
+        g.text(font, Component.literal("Discovery shares play stats").withStyle(ChatFormatting.BOLD), tx, y + NOTICE_PAD, WHITE);
+        // Two lines, wrapped to the card.
+        List<net.minecraft.util.FormattedCharSequence> lines = font.split(
+                Component.literal("Which servers you join and for how long, under your username."), NOTICE_W - NOTICE_PAD * 2);
+        for (int i = 0; i < Math.min(2, lines.size()); i++) {
+            g.text(font, lines.get(i), tx, y + NOTICE_PAD + 13 + i * 10, MUTED, false);
         }
     }
 
-    /** The short card: icon at the left, name over the count, Join at the right, on a dark band. */
+    // ---- cards ----------------------------------------------------------
+
+    /** The short card: icon at the left, name over the count, Play at the right. Jump back in and Favourites use it. */
     private void drawCompactCard(GuiGraphicsExtractor g, Card c, int index, int mouseX, int mouseY) {
         TrackedServer s = c.server();
         ServerData ping = liveFor(s);
@@ -2590,66 +3513,82 @@ public class FeaturedScreen extends Screen {
         int y = c.y();
         int w = c.w();
         int h = c.h();
-
-        int bg = hovered ? TILE_HOVER : TILE_BG;
-        Round.fill(g, x, y, w, h, RADIUS, bg);
-        if (s == selected) {
-            Round.outline(g, x, y, w, h, RADIUS, WHITE);
-        }
-        int icon = h - 8;
-        drawIcon(g, s, ping, x + 4, y + 4, icon, bg);
-
-        // Play is always there on these: they are places the player goes back to, so one click.
-        int tx = x + 4 + icon + 5;
+        Round.fill(g, x, y, w, h, RADIUS, hovered ? PANEL_HOVER : PANEL);
+        Round.outline(g, x, y, w, h, RADIUS, s == selected || hovered ? 0xCCFFFFFF : 0x14FFFFFF);
+        int icon = h - 10;
+        drawIcon(g, s, ping, x + 5, y + 5, icon, 1);
+        int tx = x + 5 + icon + 6;
         int tw = c.joinX() - 4 - tx;
-        g.text(font, truncate(s.name(), tw), tx, y + 5, WHITE);
-        drawPingSprite(g, ping, index, tx, y + 17);
-        String players = playersText(s, ping);
-        if (font.width(players) > tw - 13) {
-            players = players.replace(" online", "");
-        }
-        g.text(font, truncate(players, tw - 13), tx + 13, y + 17, GRAY, false);
-
+        drawNameAndFlag(g, s, tx, y + 6, tw, WHITE, 0xFFFFFFFF);
+        drawOnline(g, s, ping, tx, y + 17, tw);
         boolean joinHover = hovered && inside(mouseX, mouseY, c.joinX(), c.joinY(), JOIN_W, JOIN_H);
         drawPlay(g, c.joinX(), c.joinY(), JOIN_W, JOIN_H, joinHover);
     }
 
+    /** The green dot and "18,686 ᴏɴʟɪɴᴇ"; red when the server can't be reached. */
+    private void drawOnline(GuiGraphicsExtractor g, TrackedServer s, ServerData ping, int x, int y, int room) {
+        boolean down = ping.state() == ServerData.State.UNREACHABLE;
+        boolean waiting = ping.state() == ServerData.State.INITIAL || ping.state() == ServerData.State.PINGING;
+        Icons.PERSON.draw(g, x, y - 1, down ? 0xFFFF8080 : 0xFFD0D6D2);
+        int tx = x + Icons.PERSON_ADVANCE;
+        String text = onlineText(s, ping);
+        if (font.width(text) > room - Icons.PERSON_ADVANCE) {
+            text = text.replace(" " + tiny("online"), "");
+        }
+        g.text(font, truncate(text, room - Icons.PERSON_ADVANCE), tx, y, down ? RED : waiting ? MUTED_DIM : MUTED, false);
+    }
+
+    /** "18,686 ᴏɴʟɪɴᴇ", live when the ping has a count, else the tracker's. */
+    static String onlineText(TrackedServer s, ServerData ping) {
+        if (ping.state() == ServerData.State.UNREACHABLE) {
+            return tiny("can't connect");
+        }
+        int n = ping.players != null && (ping.state() == ServerData.State.SUCCESSFUL || ping.state() == ServerData.State.INCOMPATIBLE)
+                ? ping.players.online() : s.players();
+        return fmt(n) + " " + tiny("online");
+    }
+
     /**
-     * A tile, Roblox-style: the server's art at 16:9 with rounded corners, its name under it and
-     * the live count under that. Pointing at it outlines the art and brings up Join and the star
-     * on it; a server with no art shows its icon on a dark tile faintly tinted with its colour.
+     * A card: the server's art across the top, its icon, name and live count under it, and a
+     * footer with its main tag and the hearts and comments when there are any. Pointing at it
+     * rings it and brings up Play and the star over the art.
+     *
+     * <p>{@code onPage} is false for the cards on the server popup, which is drawn in screen
+     * units and is hit-tested by itself.
      */
-    void drawCard(GuiGraphicsExtractor g, Card c, int index, int mouseX, int mouseY) {
+    void drawCard(GuiGraphicsExtractor g, Card c, int index, int mouseX, int mouseY, boolean onPage) {
         TrackedServer s = c.server();
         ServerData ping = liveFor(s);
-        boolean inGrid = inside(mouseX, mouseY, gridX, gridY, gridW, gridH);
+        boolean inGrid = !onPage || inside(mouseX, mouseY, gridX, gridY, gridW, gridH);
         boolean hovered = inGrid && inside(mouseX, mouseY, c.x(), c.y(), c.w(), c.h());
         int x = c.x();
         int y = c.y();
         int w = c.w();
+        int h = c.h();
         int artH = c.artH();
 
+        Round.fill(g, x, y, w, h, RADIUS, hovered ? PANEL_HOVER : PANEL);
         RemoteTextures.Tex banner = Artwork.banner(s, w, false);
         if (banner != null) {
-            blitCover(g, banner, x, y, w, artH, 0f, 1f);
+            blitCover(g, banner, x, y, w, artH, 0f, 1f, RADIUS, true, false);
         } else {
             int accent = Artwork.accent(s, ping);
-            g.fill(x, y, x + w, y + artH, accent == 0 ? TILE_BG : mix(TILE_BG, accent, 0.16f));
-            int tint = accent == 0 ? TILE_BG : mix(TILE_BG, accent, 0.16f);
-            int icon = Math.min(32, artH - 12) / 4 * 4;
-            drawIcon(g, s, ping, x + (w - icon) / 2, y + (artH - icon) / 2, icon, tint);
+            int tint = accent == 0 ? 0xFF1A201D : mix(0xFF1A201D, accent, 0.22f);
+            Round.fill(g, x, y, w, artH, RADIUS, tint, true, false);
+            RemoteTextures.Tex big = Artwork.icon(s, ping);
+            int size = Math.min(artH - 8, 32);
+            if (big != null && size >= 12) {
+                g.blit(RenderPipelines.GUI_TEXTURED, big.id(), x + (w - size) / 2, y + (artH - size) / 2, 0f, 0f, size, size, size, size, 0x59FFFFFF);
+            }
         }
-        Round.mask(g, x, y, w, artH, RADIUS, PAGE_BG);
-        if (hovered || s == selected) {
-            Round.outline(g, x, y, w, artH, RADIUS, WHITE);
-        }
+        Round.outline(g, x, y, w, h, RADIUS, hovered || s == selected ? 0xCCFFFFFF : 0x14FFFFFF);
 
         boolean isSaved = isStarred(s);
         if (hovered || isSaved) {
-            boolean starHover = inGrid && inside(mouseX, mouseY, c.starX(), c.starY(), STAR_HIT, STAR_HIT);
-            drawStar(g, c.starX() + (STAR_HIT - STAR) / 2, c.starY() + (STAR_HIT - STAR) / 2, isSaved ? 0xFFFFAA00 : starHover ? WHITE : 0xFFD0D0D0);
+            boolean starHover = hovered && inside(mouseX, mouseY, c.starX(), c.starY(), STAR_HIT, STAR_HIT);
+            drawStar(g, c.starX() + (STAR_HIT - STAR) / 2, c.starY() + (STAR_HIT - STAR) / 2, isSaved ? GOLD : starHover ? WHITE : 0xFFD0D0D0);
             if (starHover) {
-                g.setTooltipForNextFrame(font, Component.literal(isSaved ? "Remove from Favourites" : "Add to Favourites"), FeaturedScreen.tipX(mouseX), FeaturedScreen.tipY(mouseY));
+                g.setTooltipForNextFrame(font, Component.literal(isSaved ? "Remove from Favourites" : "Add to Favourites"), tip(mouseX, onPage, true), tip(mouseY, onPage, false));
             }
         }
         if (hovered) {
@@ -2657,139 +3596,108 @@ public class FeaturedScreen extends Screen {
             drawPlay(g, c.joinX(), c.joinY(), JOIN_W, JOIN_H, joinHover);
         }
 
-        // Under the art: the name, then the bars and the count. The featured server says so in
-        // gold where Roblox writes "Ad"; a cracked one says so in orange.
-        int ty = y + artH + 4;
-        g.text(font, truncate(s.name(), w), x, ty, WHITE);
-        int sy = ty + 11;
-        drawPingSprite(g, ping, index, x, sy);
-        int sx = x + 13;
-        int room = x + w - sx;
-        if (featured != null && featured.hero() == s && "top".equals(c.row())) {
-            g.text(font, "Featured", sx, sy, 0xFFFFAA00, false);
-            int fw = font.width("Featured ");
-            sx += fw;
-            room -= fw;
-        } else if (s.cracked()) {
-            g.text(font, "Cracked", sx, sy, CRACKED_COLOR, false);
-            int fw = font.width("Cracked ");
-            sx += fw;
-            room -= fw;
+        // Icon, then the name over the live count.
+        int icon = 22;
+        int ix = x + 5;
+        int iy = y + artH + 4;
+        drawIcon(g, s, ping, ix, iy, icon, 1);
+        int tx = ix + icon + 6;
+        int room = x + w - 5 - tx;
+        // A flag after the name when it isn't played in English, so a Dutch SMP reads as one.
+        Icons.Icon flag = flagFor(s);
+        String name = truncate(s.name(), flag == null ? room : room - Icons.FLAG - 3);
+        g.text(font, name, tx, iy + 1, WHITE, false);
+        if (flag != null) {
+            int fx = tx + font.width(name) + 3;
+            flag.draw(g, fx, iy, 0xFFFFFFFF);
+            if (inside(mouseX, mouseY, fx, iy, Icons.FLAG, Icons.FLAG)) {
+                g.setTooltipForNextFrame(font, Component.literal("Played in " + cc.serverlist.featured.api.Languages.name(cc.serverlist.featured.api.Languages.of(s))),
+                        tip(mouseX, onPage, true), tip(mouseY, onPage, false));
+            }
         }
-        String count = playersText(s, ping);
-        if (font.width(count) > room) {
-            count = playersText(s, ping).replace(" online", "");
+        drawOnline(g, s, ping, tx, iy + 13, room);
+
+        // Footer: a hairline, then the tag (or on Rising, how much busier than this hour last
+        // week), the hearts and the comments, all on one centred line.
+        int footTop = y + h - CARD_FOOT_H;
+        g.fill(x + 1, footTop, x + w - 1, footTop + 1, 0x12FFFFFF);
+        int fy = footTop + 1 + (CARD_FOOT_H - 1 - 7) / 2;
+        Social.Counts social = Social.of(s);
+        int right = x + w - 6;
+        String tag = footerTag(s, ping);
+        String rise = null;
+        if (c.row().equals("rising") && s.weekAgo() >= 25 && s.players() > s.weekAgo()) {
+            rise = Math.round((s.players() - s.weekAgo()) * 100f / s.weekAgo()) + "%";
         }
-        // Browsing by version, the version is what the order is about, so it follows the count.
+        int tagW = rise != null ? 10 + font.width(rise) : tag == null ? 0 : font.width(tag);
+        if (social != null) {
+            String comments = compact(social.comments());
+            String hearts = compact(social.hearts());
+            int heartsW = Icons.HEART_ADVANCE + font.width(hearts);
+            int commentsW = 10 + font.width(comments) + 6;
+            // The tag comes first: without room for it whole, the comments make way.
+            boolean withComments = tagW == 0 || tagW + 6 + heartsW + commentsW <= w - 11;
+            int cx = right;
+            if (withComments) {
+                cx = right - font.width(comments);
+                g.text(font, comments, cx, fy, 0xFFCFD6D1, false);
+                drawBubble(g, cx - 10, fy, 0xFF8F9A93);
+                cx -= 10;
+            } else {
+                cx += 6;
+            }
+            int hx = cx - 6 - font.width(hearts);
+            g.text(font, hearts, hx, fy, 0xFFCFD6D1, false);
+            Icons.HEART.draw(g, hx - Icons.HEART_ADVANCE, fy - 1);
+            right = hx - Icons.HEART_ADVANCE - 6;
+        }
+        if (rise != null) {
+            for (int i = 0; i < 4; i++) {
+                g.fill(x + 6 + 3 - i, fy + 2 + i, x + 6 + 4 + i, fy + 3 + i, DOT_GREEN);
+            }
+            g.text(font, rise, x + 6 + 10, fy, DOT_GREEN, false);
+        } else if (tag != null) {
+            g.text(font, truncate(tag, right - (x + 6)), x + 6, tinyY(footTop + 1, CARD_FOOT_H - 1), s.cracked() && !browsing ? CRACKED_COLOR : MUTED_DIM, false);
+        }
+        if (hovered && inside(mouseX, mouseY, x, iy - 2, w, h - artH - 2 - CARD_FOOT_H)) {
+            g.setComponentTooltipForNextFrame(font, tooltipFor(s, ping), tip(mouseX, onPage, true), tip(mouseY, onPage, false));
+        }
+    }
+
+    /** The name cut to {@code room}, and its flag after it when there is one. */
+    private void drawNameAndFlag(GuiGraphicsExtractor g, TrackedServer s, int x, int y, int room, int color, int flagColor) {
+        Icons.Icon flag = flagFor(s);
+        String name = truncate(s.name(), flag == null ? room : room - Icons.FLAG - 3);
+        g.text(font, name, x, y, color, false);
+        if (flag != null) {
+            flag.draw(g, x + font.width(name) + 3, y - 1, flagColor);
+        }
+    }
+
+    /** The flag to put by a server's name: none for English or an unknown language. */
+    static Icons.Icon flagFor(TrackedServer s) {
+        String lang = cc.serverlist.featured.api.Languages.of(s);
+        return lang == null || "en".equals(lang) ? null : Icons.flag(lang);
+    }
+
+    /** A tooltip's position: page cards are drawn scaled, the popup's are not. */
+    private static int tip(int v, boolean onPage, boolean x) {
+        return !onPage ? v : x ? tipX(v) : tipY(v);
+    }
+
+    /** The footer's word: the version when browsing by it, Cracked, or the main tag. */
+    private String footerTag(TrackedServer s, ServerData ping) {
         if (browsing && Browse.byVersion(Telemetry.config())) {
             String v = versionLabel(s, ping);
             if (v != null) {
-                count = count.replace(" online", "") + "  " + Categories.clean(v);
+                return Categories.clean(v);
             }
         }
-        g.text(font, truncate(count, room), sx, sy, GRAY, false);
-        if (inGrid && inside(mouseX, mouseY, x, ty - 2, w, c.h() - artH - 2)) {
-            g.setComponentTooltipForNextFrame(font, tooltipFor(s, ping), FeaturedScreen.tipX(mouseX), FeaturedScreen.tipY(mouseY));
+        if (s.cracked()) {
+            return tiny("Cracked");
         }
-    }
-
-    /**
-     * The featured server, at the front of Top servers in several tiles' worth of space: all
-     * art, with a Featured tag, and its icon, name, count and a line about it over a shade along
-     * the bottom. Play is always showing.
-     */
-    private void drawFeatured(GuiGraphicsExtractor g, Card c, int mouseX, int mouseY) {
-        TrackedServer s = c.server();
-        ServerData ping = liveFor(s);
-        boolean inGrid = inside(mouseX, mouseY, gridX, gridY, gridW, gridH);
-        boolean hovered = inGrid && inside(mouseX, mouseY, c.x(), c.y(), c.w(), c.h());
-        int x = c.x();
-        int y = c.y();
-        int w = c.w();
-        int h = c.h();
-        int pad = CARD_PAD;
-        int radius = RADIUS + 1;
-
-        RemoteTextures.Tex banner = Artwork.banner(s, w, true);
-        if (banner != null) {
-            blitCover(g, banner, x, y, w, h, 0f, 1f);
-        } else {
-            int accent = Artwork.accent(s, ping);
-            int tint = accent == 0 ? TILE_BG : mix(TILE_BG, accent, 0.2f);
-            g.fill(x, y, x + w, y + h, tint);
-            int icon = Math.min(64, (h - 60) / 4 * 4);
-            if (icon >= 16) {
-                drawIcon(g, s, ping, x + (w - icon) / 2, y + (h - 52 - icon) / 2, icon, tint);
-            }
-        }
-        // A shade under the text, so it reads on any art.
-        g.fillGradient(x, y + h - 76, x + w, y + h, 0x00101012, 0xF0101012);
-        Round.mask(g, x, y, w, h, radius, PAGE_BG);
-        if (hovered || s == selected) {
-            Round.outline(g, x, y, w, h, radius, WHITE);
-        }
-
-        // The tag, top left, in gold on a dark pill: what Roblox marks a sponsored game with.
-        String tag = "Featured";
-        int tagW = font.width(tag) + 9;
-        Round.fill(g, x + pad, y + pad, tagW, 13, 3, 0xD8101012);
-        g.text(font, tag, x + pad + 5, y + pad + 3, 0xFFFFAA00, false);
-
-        boolean isSaved = isStarred(s);
-        if (hovered || isSaved) {
-            boolean starHover = inGrid && inside(mouseX, mouseY, c.starX(), c.starY(), STAR_HIT, STAR_HIT);
-            drawStar(g, c.starX() + (STAR_HIT - STAR) / 2, c.starY() + (STAR_HIT - STAR) / 2, isSaved ? 0xFFFFAA00 : starHover ? WHITE : 0xFFD0D0D0);
-            if (starHover) {
-                g.setTooltipForNextFrame(font, Component.literal(isSaved ? "Remove from Favourites" : "Add to Favourites"), FeaturedScreen.tipX(mouseX), FeaturedScreen.tipY(mouseY));
-            }
-        }
-
-        // Bottom row: icon on a dark plate, the name over the count, Play at the right.
-        int ix = x + pad;
-        int iy = y + h - pad - FEATURED_ICON;
-        Round.fill(g, ix - 2, iy - 2, FEATURED_ICON + 4, FEATURED_ICON + 4, 5, HEADER_BG);
-        drawIcon(g, s, ping, ix, iy, FEATURED_ICON, HEADER_BG);
-        int tx = ix + FEATURED_ICON + 7;
-        int room = c.joinX() - 6 - tx;
-        String name = s.name();
-        if (font.width(name) * 1.5f <= room) {
-            textScaled(g, Component.literal(name), tx, iy + 1, 1.5f, WHITE);
-        } else {
-            g.text(font, truncate(name, room), tx, iy + 3, WHITE);
-        }
-        int sy = iy + 18;
-        drawPingSprite(g, ping, 0, tx, sy);
-        String count = playersText(s, ping);
-        String v = versionLabel(s, ping);
-        if (v != null && font.width(count + "  " + Categories.clean(v)) <= room - 13) {
-            count = count + "  " + Categories.clean(v);
-        } else if (font.width(count) > room - 13) {
-            count = count.replace(" online", "");
-        }
-        g.text(font, truncate(count, room - 13), tx + 13, sy, GRAY, false);
-
-        // One line about it, above the bottom row, when the tile is tall enough to spare it.
-        String about = s.description() != null && !s.description().isBlank() ? s.description() : s.motd();
-        if (about != null && h >= 110) {
-            about = MANY_SPACES.matcher(about.replace('\n', ' ')).replaceAll(" ").trim();
-            if (!about.isEmpty()) {
-                g.text(font, truncate(about, w - pad * 2), x + pad, iy - 15, 0xFFC8C8CC, false);
-            }
-        }
-
-        boolean joinHover = hovered && inside(mouseX, mouseY, c.joinX(), c.joinY(), JOIN_W, JOIN_H);
-        drawPlay(g, c.joinX(), c.joinY(), JOIN_W, JOIN_H, joinHover);
-        if (inGrid && inside(mouseX, mouseY, tx, iy, room, FEATURED_ICON)) {
-            g.setComponentTooltipForNextFrame(font, tooltipFor(s, ping), FeaturedScreen.tipX(mouseX), FeaturedScreen.tipY(mouseY));
-        }
-    }
-
-    /** Rounds a rectangle's corners by a pixel, in the page colour, the way the tiles have it. */
-    private static void corners(GuiGraphicsExtractor g, int x, int y, int w, int h) {
-        g.fill(x, y, x + 1, y + 1, PAGE_BG);
-        g.fill(x + w - 1, y, x + w, y + 1, PAGE_BG);
-        g.fill(x, y + h - 1, x + 1, y + h, PAGE_BG);
-        g.fill(x + w - 1, y + h - 1, x + w, y + h, PAGE_BG);
+        List<String> tags = chipLabels(s);
+        return tags.isEmpty() ? null : tiny(tags.get(0));
     }
 
     /** {@code a} moved {@code t} of the way towards {@code b}, opaque. */
@@ -2800,80 +3708,44 @@ public class FeaturedScreen extends Screen {
         return 0xFF000000 | (r << 16) | (gr << 8) | bl;
     }
 
+    // ---- small capitals and short numbers --------------------------------
+
+    private static final String SMALL_CAPS = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ";
+
     /**
-     * The hero slot: the whole card is artwork, with the same pieces as a card laid over its
-     * bottom edge â€” icon, name, address, status on the left; chips and Join on the right.
+     * Small capitals, the page's label style: each Latin letter swapped for its small-capital
+     * form, which vanilla's font has. Digits and everything else stay as they are. Server
+     * names are never put through this; they stay as the server writes them.
      */
-    private void drawHero(GuiGraphicsExtractor g, Card c, int mouseX, int mouseY) {
-        TrackedServer s = c.server();
-        ServerData ping = liveFor(s);
-        boolean inGrid = inside(mouseX, mouseY, gridX, gridY, gridW, gridH);
-        boolean hovered = inGrid && inside(mouseX, mouseY, c.x(), c.y(), c.w(), c.h());
-        boolean isSelected = s == selected;
-        int x = c.x();
-        int y = c.y();
-        int w = c.w();
-        int h = c.h();
-
-        g.fill(x, y, x + w, y + h, isSelected ? WHITE : hovered ? GRAY : 0xFF000000);
-        g.fill(x + 1, y + 1, x + w - 1, y + h - 1, 0xFF000000);
-        drawBanner(g, s, ping, x + 1, y + 1, w - 2, h - 2, true);
-        g.fillGradient(x + 1, y + h - 1 - 70, x + w - 1, y + h - 1, 0x00000000, 0xD8000000);
-
-        // "Featured" tag, top-left, in the chip style.
-        drawChip(g, x + CARD_PAD, y + CARD_PAD, font.width("Featured") + 10, "Featured");
-
-        boolean starHover = inGrid && inside(mouseX, mouseY, c.starX(), c.starY(), STAR_HIT, STAR_HIT);
-        boolean isSaved = isStarred(s);
-        drawStar(g, c.starX() + (STAR_HIT - STAR) / 2, c.starY() + (STAR_HIT - STAR) / 2, isSaved ? 0xFFFFAA00 : starHover ? WHITE : 0xFFB0B0B0);
-        if (starHover) {
-            g.setTooltipForNextFrame(font, Component.literal(isSaved ? "Remove from Favourites" : "Add to Favourites"), FeaturedScreen.tipX(mouseX), FeaturedScreen.tipY(mouseY));
+    static String tiny(String s) {
+        if (s == null) {
+            return "";
         }
-
-        int ix = c.iconX();
-        int iy = c.iconY();
-        drawIcon(g, s, ping, ix, iy, HERO_ICON);
-        if (inGrid && inside(mouseX, mouseY, ix, iy, HERO_ICON, HERO_ICON)) {
-            g.setComponentTooltipForNextFrame(font, tooltipFor(s, ping), FeaturedScreen.tipX(mouseX), FeaturedScreen.tipY(mouseY));
-        }
-
-        // Name at double size â€” pixel-doubled, so it stays as crisp as the rest of the font.
-        int tx = ix + HERO_ICON + 8;
-        int tw = c.joinX() - 6 - tx;
-        textScaled(g, truncateBold(s.name(), tw / 2), tx, iy + 1, 2f, WHITE);
-        g.text(font, truncate(s.address(), tw), tx, iy + 21, GRAY);
-        int sy = iy + 34;
-        drawPingSprite(g, ping, 0, tx, sy);
-        String players = playersText(s, ping);
-        g.text(font, players, tx + 14, sy, ping.state() == ServerData.State.UNREACHABLE ? RED : GREEN);
-        String latency = latencyText(ping);
-        if (!latency.isEmpty()) {
-            g.text(font, latency, tx + 14 + font.width(players) + 8, sy, GRAY);
-        }
-
-        // Chips, right-aligned against the Join button.
-        int rowY = c.joinY();
-        int chipY = rowY + (JOIN_H - CHIP_H) / 2;
-        int right = c.joinX() - 6;
-        int minX = tx + tw / 2;
-        List<String> labels = chipLabels(s);
-        List<int[]> placed = new ArrayList<>();
-        int cursor = right;
-        for (String label : labels) {
-            int cw = font.width(label) + 10;
-            if (cursor - cw < minX || placed.size() == 3) {
-                break;
+        StringBuilder out = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            char lower = Character.toLowerCase(ch);
+            if (lower >= 'a' && lower <= 'z') {
+                out.append(SMALL_CAPS.charAt(lower - 'a'));
+            } else {
+                out.append(ch);
             }
-            cursor -= cw;
-            placed.add(new int[]{cursor, cw});
-            cursor -= 3;
         }
-        for (int i = 0; i < placed.size(); i++) {
-            drawChip(g, placed.get(i)[0], chipY, placed.get(i)[1], labels.get(i));
-        }
+        return out.toString();
+    }
 
-        boolean joinHover = inGrid && inside(mouseX, mouseY, c.joinX(), rowY, JOIN_W, JOIN_H);
-        drawPlay(g, c.joinX(), rowY, JOIN_W, JOIN_H, joinHover);
+    /** 860, 2.4ᴋ, 51ᴋ, 1.2ᴍ: counts on cards. */
+    static String compact(int n) {
+        if (n < 1000) {
+            return String.valueOf(n);
+        }
+        if (n < 10_000) {
+            return String.format(Locale.US, "%.1f", n / 1000.0).replace(".0", "") + tiny("k");
+        }
+        if (n < 1_000_000) {
+            return (n / 1000) + tiny("k");
+        }
+        return String.format(Locale.US, "%.1f", n / 1_000_000.0).replace(".0", "") + tiny("m");
     }
 
     void textScaled(GuiGraphicsExtractor g, Component text, int x, int y, float scale, int color) {
@@ -2890,10 +3762,9 @@ public class FeaturedScreen extends Screen {
      * when pointed at, as a vanilla button gets.
      */
     static void drawPlay(GuiGraphicsExtractor g, int x, int y, int w, int h, boolean hover) {
-        // #3B8526, a shade lighter under the mouse; the edges are the same green lightened and darkened.
+        // #3B8526, a shade lighter under the mouse, with a darker green along the bottom edge.
         Round.fill(g, x, y, w, h, 3, hover ? WHITE : 0xFF173610);
         Round.fill(g, x + 1, y + 1, w - 2, h - 2, 2, hover ? 0xFF4A9A33 : 0xFF3B8526);
-        g.fill(x + 2, y + 1, x + w - 2, y + 2, hover ? 0xFF74B85A : 0xFF5DA044);
         g.fill(x + 2, y + h - 2, x + w - 2, y + h - 1, hover ? 0xFF33701F : 0xFF2A5F1B);
         // A right-pointing triangle as wide as it is tall (9 by 9 on an 18-high button): each
         // row two pixels longer than the last, so both sides are even steps rather than a steep
@@ -2955,6 +3826,10 @@ public class FeaturedScreen extends Screen {
         g += Math.round((255 - g) * amount);
         b += Math.round((255 - b) * amount);
         return (color & 0xFF000000) | (r << 16) | (g << 8) | b;
+    }
+
+    static int chipColorOf(String label) {
+        return chipColor(label);
     }
 
     private static int chipColor(String label) {
@@ -3021,6 +3896,11 @@ public class FeaturedScreen extends Screen {
 
     /** Draws a texture into a rectangle the way CSS {@code object-fit: cover} would. */
     static void blitCover(GuiGraphicsExtractor g, RemoteTextures.Tex tex, int x, int y, int w, int h, float vMin, float vMax) {
+        blitCover(g, tex, x, y, w, h, vMin, vMax, 0, false, false);
+    }
+
+    /** As above, with the top corners, the bottom ones or all four rounded by {@code r}. */
+    static void blitCover(GuiGraphicsExtractor g, RemoteTextures.Tex tex, int x, int y, int w, int h, float vMin, float vMax, int r, boolean top, boolean bottom) {
         float texAspect = tex.width() / (float) tex.height();
         float slotAspect = w / (float) h;
         float u0 = 0f;
@@ -3036,7 +3916,7 @@ public class FeaturedScreen extends Screen {
             v0 = (1f - visible) / 2f;
             v1 = v0 + visible;
         }
-        g.blit(tex.id(), x, y, x + w, y + h, u0, u1, v0, v1);
+        Round.image(g, tex.id(), x, y, w, h, u0, u1, v0, v1, r, top, bottom);
     }
 
     void drawIcon(GuiGraphicsExtractor g, TrackedServer s, ServerData ping, int x, int y, int size) {
@@ -3047,10 +3927,9 @@ public class FeaturedScreen extends Screen {
     void drawIcon(GuiGraphicsExtractor g, TrackedServer s, ServerData ping, int x, int y, int size, int bg) {
         RemoteTextures.Tex icon = Artwork.icon(s, ping);
         if (icon != null) {
-            g.blit(RenderPipelines.GUI_TEXTURED, icon.id(), x, y, 0f, 0f, size, size, size, size);
-            if (bg != 0) {
-                Round.mask(g, x, y, size, size, Round.forSize(size), bg);
-            }
+            // Any non-zero bg asks for rounded corners; they are cut, not painted, so the
+            // colour itself no longer matters.
+            Round.image(g, icon.id(), x, y, size, size, 0f, 1f, 0f, 1f, bg != 0 ? Round.forSize(size) : 0, true, true);
         } else {
             if (bg != 0) {
                 Round.fill(g, x, y, size, size, Round.forSize(size), 0xFF2B2B2B);

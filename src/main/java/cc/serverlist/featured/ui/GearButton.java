@@ -42,6 +42,10 @@ public final class GearButton extends Button {
 
 
     private final String[] pixels;
+    /** A bundled icon drawn in its own colours, in place of pixel art or a word. */
+    private Icons.Icon icon;
+    /** What a button without pixel art shows: the back arrow, or a word. */
+    private String glyph = "‹";
     /** A dot in the top-right corner of the face. */
     public boolean badge;
 
@@ -59,6 +63,31 @@ public final class GearButton extends Button {
         return new GearButton(x, y, size, "Back", null, onPress);
     }
 
+    /** A button with a word on it, as wide as the word needs. */
+    public static GearButton text(int x, int y, int height, String label, OnPress onPress) {
+        GearButton button = new GearButton(x, y, height, label, null, onPress);
+        button.glyph = label;
+        button.setWidth(textWidth(label));
+        return button;
+    }
+
+    /** A word button's new word; the caller sets the width. */
+    public void setLabel(String label) {
+        glyph = label;
+        setMessage(Component.literal(label));
+    }
+
+    public static int textWidth(String label) {
+        return net.minecraft.client.Minecraft.getInstance().font.width(label) + 12;
+    }
+
+    /** A square button showing a bundled icon, such as the Discord one. */
+    static GearButton icon(int x, int y, int size, String name, Icons.Icon icon, OnPress onPress) {
+        GearButton button = new GearButton(x, y, size, name, null, onPress);
+        button.icon = icon;
+        return button;
+    }
+
     public static GearButton funnel(int x, int y, int size, OnPress onPress) {
         return new GearButton(x, y, size, "Sort & filter", FUNNEL, onPress);
     }
@@ -70,21 +99,22 @@ public final class GearButton extends Button {
     /*@Override
     protected void renderWidget(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
     *///?}
-        // Flat and dark like the rest of the Discovery page, outlined white under the mouse.
+        // A see-through dark panel like the rest of the Discovery page, ringed under the mouse.
         int x0 = getX(), y0 = getY(), w = getWidth(), h = getHeight();
         boolean hot = active && isHoveredOrFocused();
-        Round.fill(g, x0, y0, w, h, FeaturedScreen.RADIUS, hot ? FeaturedScreen.TILE_HOVER : FeaturedScreen.TILE_BG);
-        if (hot) {
-            Round.outline(g, x0, y0, w, h, FeaturedScreen.RADIUS, 0xFFFFFFFF);
-        }
+        Round.fill(g, x0, y0, w, h, FeaturedScreen.RADIUS, hot ? FeaturedScreen.PANEL_HOVER : FeaturedScreen.PANEL);
+        Round.outline(g, x0, y0, w, h, FeaturedScreen.RADIUS, hot ? 0x8CFFFFFF : 0x14FFFFFF);
         // Centred as it is seen, gear and shadow together: an 11-pixel gear plus its 1-pixel
         // shadow is 12 wide, so a 20-pixel button leaves 4 either side. Vertically the gear's
         // body sits in the middle of the face above the 2-pixel bevel, where a label's letters sit.
+        if (icon != null) {
+            icon.drawCentered(g, x0, y0, w, h, active ? 0xFFFFFFFF : 0xFFA0A0A0, 1);
+            return;
+        }
         String[] art = pixels;
         if (art == null) {
             var font = net.minecraft.client.Minecraft.getInstance().font;
-            String glyph = "‹";
-            g.text(font, glyph, x0 + (w - font.width(glyph)) / 2, y0 + (h - 8) / 2, active ? 0xFFFFFFFF : 0xFFA0A0A0);
+            g.text(font, glyph, x0 + (w - font.width(glyph)) / 2, FeaturedScreen.tinyY(y0, h), active ? 0xFFFFFFFF : 0xFFA0A0A0);
             return;
         }
         int ox = getX() + (getWidth() - art[0].length() - 1) / 2;

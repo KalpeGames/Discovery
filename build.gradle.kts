@@ -10,6 +10,7 @@ plugins {
 // loader, dependency range) come from versions/<mc>/gradle.properties; the mod's identity from the
 // root gradle.properties.
 val minecraftVersion = property("minecraft_version") as String
+val lobbyEnabled = (findProperty("lobby") as String?)?.toBoolean() ?: false
 val unobfuscated = !minecraftVersion.startsWith("1.")
 val javaVersion = if (unobfuscated) 25 else 21
 
@@ -48,6 +49,49 @@ dependencies {
     val modMenu = if (unobfuscated) "com.terraformersmc:modmenu:20.0.1" else "com.terraformersmc:modmenu:17.0.0"
     add(if (unobfuscated) "compileOnly" else "modCompileOnly", modMenu) {
         (this as ExternalModuleDependency).isTransitive = false
+    }
+
+    // The lobby: a Minestom server run inside the client on loopback (src/mc26.3/.../lobby).
+    // A Minestom build speaks one protocol version, so it is bundled on the matching node only;
+    // every other node has no lobby and the page shows no Lobby button. Each jar is nested in
+    // the mod's own (jar-in-jar). gson, slf4j and fastutil are left out: the game ships them.
+    // Off for releases until the lobby ships: `-Plobby=true` (or lobby=true in gradle.properties)
+    // bundles it. Off, the libraries are compile-only and LobbyServer is left out of the jar, so
+    // the lobby isn't found and the page shows no Lobby button, as on every other version.
+    if (minecraftVersion == "26.3") {
+        val adventure = "5.2.0"
+        val lobbyLibs = listOf(
+            "net.minestom:minestom:2026.12.07b-26.3",
+            "net.minestom:data:26.3-rv2",
+            "net.kyori:adventure-api:$adventure",
+            "net.kyori:adventure-key:$adventure",
+            "net.kyori:adventure-nbt:$adventure",
+            "net.kyori:adventure-text-serializer-gson:$adventure",
+            "net.kyori:adventure-text-serializer-json:$adventure",
+            "net.kyori:adventure-text-serializer-commons:$adventure",
+            "net.kyori:adventure-text-serializer-legacy:$adventure",
+            "net.kyori:adventure-text-serializer-plain:$adventure",
+            "net.kyori:adventure-text-serializer-ansi:$adventure",
+            "net.kyori:adventure-text-logger-slf4j:$adventure",
+            "net.kyori:ansi:1.1.1",
+            "net.kyori:option:1.1.0",
+            "space.vectrix.flare:flare:2.0.1",
+            "space.vectrix.flare:flare-fastutil:2.0.1",
+            "org.jctools:jctools-core:4.0.7",
+            "org.jctools:jctools-core-jdk11:4.0.7",
+        )
+        for (lib in lobbyLibs) {
+            add(if (lobbyEnabled) "implementation" else "compileOnly", lib) { (this as ExternalModuleDependency).isTransitive = false }
+            if (lobbyEnabled) {
+                add("include", lib) { (this as ExternalModuleDependency).isTransitive = false }
+            }
+        }
+    }
+}
+
+if (minecraftVersion == "26.3" && !lobbyEnabled) {
+    tasks.named<Jar>("jar") {
+        exclude("cc/serverlist/featured/lobby/LobbyServer*")
     }
 }
 

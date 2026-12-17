@@ -11,7 +11,15 @@ import java.util.Set;
  * server any of them shows, most players first. Row membership and the hero are the API's
  * call, so they can change without a new jar.
  */
-public record Featured(TrackedServer hero, List<Row> rows, List<TrackedServer> servers) {
+public record Featured(TrackedServer hero, List<Row> rows, List<TrackedServer> servers, List<Slot> carousel) {
+    /**
+     * The hand-picked servers across the top of the page, from the API's {@code carousel}
+     * list. Empty when the API sends none; the screen then uses its own short list.
+     * {@code sponsored} puts the small gold star on the tile, and only the API can set it.
+     */
+    public record Slot(TrackedServer server, boolean sponsored) {
+    }
+
     /**
      * One strip: its id ({@code top}, {@code rising}, a genre), the words above it, and the
      * cards loaded so far out of {@link #total()}. A row is as long as the servers that

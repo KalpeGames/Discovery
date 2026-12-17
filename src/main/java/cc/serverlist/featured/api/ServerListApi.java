@@ -454,8 +454,23 @@ public final class ServerListApi {
         }
         String heroSlug = str(root, "hero");
         TrackedServer hero = heroSlug == null ? null : bySlug.get(heroSlug);
+        // The hand-picked carousel: ["slug", ...] or [{"slug": ..., "sponsored": true}, ...].
+        List<Featured.Slot> carousel = new ArrayList<>();
+        JsonElement picks = root.get("carousel");
+        if (picks != null && picks.isJsonArray()) {
+            for (JsonElement el : picks.getAsJsonArray()) {
+                String slug = el.isJsonPrimitive() ? el.getAsString() : el.isJsonObject() ? str(el.getAsJsonObject(), "slug") : null;
+                boolean sponsored = el.isJsonObject() && el.getAsJsonObject().has("sponsored")
+                        && el.getAsJsonObject().get("sponsored").isJsonPrimitive()
+                        && el.getAsJsonObject().get("sponsored").getAsBoolean();
+                TrackedServer s = slug == null ? null : bySlug.get(slug);
+                if (s != null) {
+                    carousel.add(new Featured.Slot(s, sponsored));
+                }
+            }
+        }
         FeaturedClient.LOGGER.info("Fetched the featured page from serverlist.cc: {} rows, {} servers", rows.size(), servers.size());
-        return new Featured(hero, List.copyOf(rows), List.copyOf(servers));
+        return new Featured(hero, List.copyOf(rows), List.copyOf(servers), List.copyOf(carousel));
     }
 
     private static List<TrackedServer> fetchRowPage(String rowId, int offset) {
@@ -506,6 +521,11 @@ public final class ServerListApi {
             return null;
         }
         int port = num(o, "port", 25565);
+        Social.put(slug, num(o, "hearts", -1), num(o, "comments", -1));
+        JsonElement rating = o.get("rating");
+        if (rating != null && rating.isJsonPrimitive() && rating.getAsJsonPrimitive().isNumber()) {
+            Social.putRating(slug, rating.getAsDouble());
+        }
         String address = str(o, "address");
         if (address == null) {
             address = port == 25565 ? host : host + ":" + port;
@@ -519,6 +539,14 @@ public final class ServerListApi {
             for (JsonElement t : o.getAsJsonArray("tags")) {
                 if (t.isJsonPrimitive()) {
                     tags.add(t.getAsString());
+                }
+            }
+        }
+        List<String> langs = new ArrayList<>();
+        if (o.has("langs") && o.get("langs").isJsonArray()) {
+            for (JsonElement l : o.getAsJsonArray("langs")) {
+                if (l.isJsonPrimitive() && Languages.known(l.getAsString())) {
+                    langs.add(l.getAsString());
                 }
             }
         }
@@ -551,7 +579,8 @@ public final class ServerListApi {
                 pick(o, owner, "discord"),
                 pick(o, owner, "store"),
                 blankToNull(Categories.clean(pick(o, owner, "description"))),
-                bool(o, "cracked")
+                bool(o, "cracked"),
+                List.copyOf(langs)
         );
     }
 

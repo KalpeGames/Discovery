@@ -9,6 +9,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.network.chat.Component;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -26,12 +27,29 @@ public abstract class JoinMultiplayerScreenMixin extends Screen {
         super(title);
     }
 
+    @Unique
+    private DiscoveryButton serverlist$discovery;
+
     @Inject(method = "init", at = @At("TAIL"))
     private void serverlist$addFeaturedButton(CallbackInfo ci) {
         Screen self = this;
-        this.addRenderableWidget(new DiscoveryButton(this.width - 8 - 70, 6, 70, 20, Component.literal("Discovery"),
+        serverlist$discovery = this.addRenderableWidget(new DiscoveryButton(this.width - 8 - 70, 6, 70, 20, Component.literal("Discovery"),
                         b -> Compat.setScreen(this.minecraft, new FeaturedScreen(self))));
     }
+
+    /**
+     * Resizing the window doesn't run init again here: vanilla only re-lays-out its own header
+     * and footer, so without this the button keeps its old spot, over the title or off-screen.
+     * 1.21.8 has no such override, and its resize runs init again.
+     */
+    //? if >=1.21.9 {
+    @Inject(method = "repositionElements", at = @At("TAIL"))
+    private void serverlist$moveFeaturedButton(CallbackInfo ci) {
+        if (serverlist$discovery != null) {
+            serverlist$discovery.setPosition(this.width - 8 - 70, 6);
+        }
+    }
+    //?}
 
     /** Direct Connect goes through the same join as the list; this is how the two are told apart. */
     @Inject(method = "directJoinCallback", at = @At("HEAD"))

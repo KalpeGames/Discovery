@@ -45,6 +45,8 @@ public record TrackedServer(
         String discord,
         String store,
         String description,
-        boolean cracked
+        boolean cracked,
+        // The languages it's played in, main one first; empty when the API didn't say (see Languages).
+        List<String> langs
 ) {
 }

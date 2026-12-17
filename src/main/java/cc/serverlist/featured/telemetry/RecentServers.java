@@ -140,7 +140,7 @@ public final class RecentServers {
         }
         String name = knownName != null ? knownName : host;
         return new TrackedServer(LOCAL + address, name, host, port, address, true, 0, 0, null, "", null,
-                0, -1, -1, 0, List.of(), 0, null, null, null, null, null, null, null, false);
+                0, -1, -1, 0, List.of(), 0, null, null, null, null, null, null, null, false, List.of());
     }
 
     // Must hold LOCK.

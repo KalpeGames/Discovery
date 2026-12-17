@@ -410,7 +410,6 @@ final class FriendsPanel {
             case GREEN -> {
                 Round.fill(g, x, y, w, h, 3, hover ? FeaturedScreen.WHITE : 0xFF173610);
                 Round.fill(g, x + 1, y + 1, w - 2, h - 2, 2, hover ? 0xFF4A9A33 : 0xFF3B8526);
-                g.fill(x + 3, y + 1, x + w - 3, y + 2, hover ? 0xFF74B85A : 0xFF5DA044);
                 g.fill(x + 3, y + h - 2, x + w - 3, y + h - 1, hover ? 0xFF33701F : 0xFF2A5F1B);
             }
             case GRAY -> {

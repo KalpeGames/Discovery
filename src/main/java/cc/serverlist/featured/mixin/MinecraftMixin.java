@@ -1,6 +1,7 @@
 package cc.serverlist.featured.mixin;
 
 import cc.serverlist.featured.friends.Friends;
+import cc.serverlist.featured.lobby.Lobby;
 import cc.serverlist.featured.telemetry.Telemetry;
 import cc.serverlist.featured.ui.FeaturedScreen;
 import net.minecraft.client.Minecraft;
@@ -18,6 +19,7 @@ abstract class MinecraftMixin {
     @Inject(method = "tick", at = @At("TAIL"))
     private void serverlist$tick(CallbackInfo ci) {
         Friends.clientTick((Minecraft) (Object) this);
+        Lobby.tick((Minecraft) (Object) this);
     }
 
     //? if >=1.21.11 {

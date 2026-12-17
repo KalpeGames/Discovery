@@ -21,3 +21,9 @@ icon-old-*.png
 .project
 .settings/
 bin/
+
+# JVM crash dumps, retired jars, Discord emoji sources
+hs_err_*.log
+replay_*.log
+old-jars/
+emoji/
