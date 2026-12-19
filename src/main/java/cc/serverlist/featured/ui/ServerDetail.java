@@ -14,7 +14,6 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
@@ -442,10 +441,20 @@ final class ServerDetail {
         leftBottom = drawTags(g, s, x, leftBottom + 8, leftW);
         leftBottom = drawActions(g, s, x, leftBottom + 10, leftW, mx, my);
         // Comments, when there are any, take the right column and About goes under Join;
-        // without them About has the right column to itself.
-        boolean comments = true;
+        // without them About has the right column to itself. A host network's server (Swift)
+        // has no comments here: its screenshots take that column instead.
+        cc.serverlist.featured.api.HostNetworks.Info host = cc.serverlist.featured.api.HostNetworks.info(s);
+        List<String> shots = host == null ? List.of() : host.screenshots();
+        boolean comments = host == null;
+        boolean gallery = !shots.isEmpty();
         int rightBottom;
-        if (comments && wide) {
+        if (gallery && wide) {
+            rightBottom = drawGallery(g, s, shots, rightX, y, rightW);
+            leftBottom = drawAbout(g, s, ping, x, leftBottom + SECTION_GAP + 4, leftW, mx, my);
+        } else if (gallery) {
+            int ry = drawGallery(g, s, shots, x, leftBottom + SECTION_GAP, w) + 10;
+            rightBottom = drawAbout(g, s, ping, x, ry, w, mx, my);
+        } else if (comments && wide) {
             rightBottom = drawComments(g, s, rightX, y, rightW, mx, my);
             leftBottom = drawAbout(g, s, ping, x, leftBottom + SECTION_GAP + 4, leftW, mx, my);
         } else {
@@ -530,7 +539,7 @@ final class ServerDetail {
     /** Online now, yesterday and the record, as three boxes. */
     private int drawStats(GuiGraphicsExtractor g, TrackedServer s, ServerData ping, int x, int y, int w) {
         List<String[]> cells = new ArrayList<>();
-        boolean down = ping.state() == ServerData.State.UNREACHABLE;
+        boolean down = FeaturedScreen.unreachable(s, ping);
         cells.add(new String[]{"Online", down ? "offline" : FeaturedScreen.fmt(online(s, ping)), "live"});
         if (s.dayAgo() >= 0) {
             cells.add(new String[]{"Yesterday", FeaturedScreen.fmt(s.dayAgo()), ""});
@@ -860,12 +869,7 @@ final class ServerDetail {
             }
         }
         if (s.description() != null && !s.description().isBlank()) {
-            List<FormattedCharSequence> wrapped = font.split(Component.literal(s.description()), w);
-            int n = Math.min(6, wrapped.size());
-            for (int i = 0; i < n; i++) {
-                g.text(font, wrapped.get(i), x, y + i * 10, 0xFFC8CEC9, false);
-            }
-            y += n * 10 + 4;
+            y = drawDescription(g, s.description(), x, y, w) + 4;
         }
         List<String> friends = screen.friendsOn(s);
         if (!friends.isEmpty()) {
@@ -892,6 +896,87 @@ final class ServerDetail {
                 }
             }
             y += 16;
+        }
+        return y;
+    }
+
+    /**
+     * The description as its owner wrote it: each line break kept, a blank line between
+     * paragraphs drawn as a half-line gap, runs of spaces and stray markdown markers tidied.
+     * Up to {@link #DESCRIPTION_LINES} lines, the last one ending "..." when there's more.
+     */
+    private int drawDescription(GuiGraphicsExtractor g, String text, int x, int y, int w) {
+        String[] paras = text.replace("\r\n", "\n").replace('\r', '\n').trim().split("\n");
+        int drawn = 0;
+        boolean gap = false;
+        for (int p = 0; p < paras.length; p++) {
+            String line = paras[p].replaceAll("[\\t ]+", " ").replaceAll("(\\*\\*|__)", "").trim();
+            if (line.isEmpty()) {
+                gap = drawn > 0;
+                continue;
+            }
+            if (gap) {
+                y += 5;
+                gap = false;
+            }
+            boolean bullet = line.matches("^[-*•]\\s+.*");
+            if (bullet) {
+                line = line.replaceFirst("^[-*•]\\s+", "");
+            }
+            int indent = bullet ? 8 : 0;
+            List<FormattedCharSequence> wrapped = font.split(Component.literal(line), w - indent);
+            for (int i = 0; i < wrapped.size(); i++) {
+                if (drawn == DESCRIPTION_LINES) {
+                    return y;
+                }
+                boolean last = drawn == DESCRIPTION_LINES - 1
+                        && (i < wrapped.size() - 1 || p < paras.length - 1);
+                if (bullet && i == 0) {
+                    g.text(font, "•", x + 1, y, FeaturedScreen.MUTED, false);
+                }
+                if (last) {
+                    String plain = screen.truncate(plain(wrapped.get(i)) + "...", w - indent);
+                    g.text(font, plain, x + indent, y, 0xFFC8CEC9, false);
+                } else {
+                    g.text(font, wrapped.get(i), x + indent, y, 0xFFC8CEC9, false);
+                }
+                y += 10;
+                drawn++;
+            }
+        }
+        return y;
+    }
+
+    private static final int DESCRIPTION_LINES = 16;
+
+    private static String plain(FormattedCharSequence seq) {
+        StringBuilder b = new StringBuilder();
+        seq.accept((i, style, cp) -> {
+            b.appendCodePoint(cp);
+            return true;
+        });
+        return b.toString();
+    }
+
+    /**
+     * A host network's screenshots, stacked at 16:9 down the column, rounded like the rest of
+     * the panel; a dark placeholder while one loads. Returns the bottom of the last.
+     */
+    private int drawGallery(GuiGraphicsExtractor g, TrackedServer s, List<String> shots, int x, int y, int w) {
+        g.text(font, FeaturedScreen.tiny("Screenshots"), x, y, 0xFFE6EBE7, false);
+        y += 13;
+        int h = w * 9 / 16;
+        for (int i = 0; i < shots.size(); i++) {
+            if (i > 0) {
+                y += 6;
+            }
+            RemoteTextures.Tex tex = RemoteTextures.get("shot/" + s.slug() + "/" + i, shots.get(i), true);
+            if (tex != null) {
+                FeaturedScreen.blitCover(g, tex, x, y, w, h, 0f, 1f, 4, true, true);
+            } else {
+                Round.fill(g, x, y, w, h, 4, CELL);
+            }
+            y += h;
         }
         return y;
     }
@@ -1025,7 +1110,9 @@ final class ServerDetail {
         int plotW = w - labelW;
         int base = y + hgt - 11;
         int plotH = base - y - 12;
-        int line = FeaturedScreen.DOT_GREEN;
+        // The server's own colour, as on its Discord card; green when its icon gives none.
+        int accent = Artwork.accent(server, null);
+        int line = accent == 0 ? FeaturedScreen.DOT_GREEN : 0xFF000000 | (FeaturedScreen.lift(accent) & 0xFFFFFF);
         if (h == null || h.size() < 2) {
             String msg = history != null && history.isCompletedExceptionally() ? FeaturedScreen.tiny("No history yet") : FeaturedScreen.tiny("Loading") + FeaturedScreen.dots();
             g.text(font, msg, x + (w - font.width(msg)) / 2, y + hgt / 2 - 4, FeaturedScreen.MUTED, false);
@@ -1057,7 +1144,7 @@ final class ServerDetail {
         int scale = (int) Math.max(1, Math.round(Minecraft.getInstance().getWindow().getGuiScale()));
         int cols = plotW * scale;
         int plotHN = plotH * scale;
-        String key = server.slug() + "|" + h.range() + "|" + System.identityHashCode(h) + "|" + cols + "x" + plotHN + "|" + ceil;
+        String key = server.slug() + "|" + h.range() + "|" + System.identityHashCode(h) + "|" + cols + "x" + plotHN + "|" + ceil + "|" + Integer.toHexString(line);
         if (!key.equals(chartKey)) {
             buildChart(h, cols, plotHN, ceil, line, scale);
             chartKey = key;
@@ -1163,7 +1250,11 @@ final class ServerDetail {
             prev = t;
         }
         chartTops = tops;
-        Minecraft.getInstance().getTextureManager().register(CHART_ID, new DynamicTexture(() -> "serverlist chart", image));
+        try {
+            cc.serverlist.featured.compat.Compat.registerTexture(CHART_ID, "serverlist chart", image, false);
+        } finally {
+            image.close();
+        }
     }
 
     private static int niceCeiling(int n) {

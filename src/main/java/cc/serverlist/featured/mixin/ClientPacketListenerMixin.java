@@ -16,4 +16,9 @@ abstract class ClientPacketListenerMixin {
     private void serverlist$loggedIn(ClientboundLoginPacket packet, CallbackInfo ci) {
         Telemetry.loginSucceeded(SharedConstants.getProtocolVersion());
     }
+
+    @Inject(method = "handleLogin", at = @At("TAIL"))
+    private void serverlist$partnerHello(ClientboundLoginPacket packet, CallbackInfo ci) {
+        cc.serverlist.featured.api.PartnerChannel.joined();
+    }
 }

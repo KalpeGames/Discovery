@@ -6,7 +6,6 @@ import cc.serverlist.featured.compat.Compat;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.Identifier;
 
 import java.io.IOException;
@@ -176,7 +175,7 @@ public final class RemoteTextures {
             }
             READY.remove(e.getKey());
             totalBytes -= e.getValue().bytes;
-            Minecraft.getInstance().getTextureManager().release(e.getValue().tex.id());
+            Compat.releaseTexture(e.getValue().tex.id());
         }
     }
 
@@ -214,6 +213,9 @@ public final class RemoteTextures {
     /** Off the render thread: PNG to pixels, and the accent while they are in hand. */
     private static Decoded decode(String key, byte[] bytes) {
         try {
+            if (isJpeg(bytes)) {
+                bytes = jpegToPng(bytes);
+            }
             checkSize(bytes);
             NativeImage image = NativeImage.read(bytes);
             return new Decoded(image, accentOf(image));
@@ -224,14 +226,50 @@ public final class RemoteTextures {
         }
     }
 
+    private static boolean isJpeg(byte[] bytes) {
+        return bytes != null && bytes.length > 3 && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8 && (bytes[2] & 0xFF) == 0xFF;
+    }
+
+    /**
+     * A hosting network's thumbnails are JPEGs, which NativeImage can't read: re-encoded as a
+     * PNG through ImageIO, with the size read from the header first, as for a PNG.
+     */
+    private static byte[] jpegToPng(byte[] bytes) throws IOException {
+        if (bytes.length > MAX_FILE) {
+            throw new IOException("image too large (" + bytes.length + " bytes)");
+        }
+        try (javax.imageio.stream.ImageInputStream in = javax.imageio.ImageIO.createImageInputStream(new java.io.ByteArrayInputStream(bytes))) {
+            java.util.Iterator<javax.imageio.ImageReader> readers = javax.imageio.ImageIO.getImageReaders(in);
+            if (!readers.hasNext()) {
+                throw new IOException("no JPEG reader");
+            }
+            javax.imageio.ImageReader reader = readers.next();
+            try {
+                reader.setInput(in);
+                long w = reader.getWidth(0);
+                long h = reader.getHeight(0);
+                if (w <= 0 || h <= 0 || w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS) {
+                    throw new IOException("image claims " + w + "x" + h + ", over the limit");
+                }
+                java.awt.image.BufferedImage img = reader.read(0);
+                java.awt.image.BufferedImage argb = new java.awt.image.BufferedImage(img.getWidth(), img.getHeight(), java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                argb.getGraphics().drawImage(img, 0, 0, null);
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                javax.imageio.ImageIO.write(argb, "png", out);
+                return out.toByteArray();
+            } finally {
+                reader.dispose();
+            }
+        }
+    }
+
     /** On the render thread: pixels to a GPU texture, registered under an id made from the key. */
     private static boolean install(String key, Decoded decoded, boolean smooth) {
         NativeImage image = decoded.image();
         try {
             Identifier id = Identifier.fromNamespaceAndPath(FeaturedClient.MOD_ID,
                     "remote/" + key.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9/._-]", "_"));
-            AbstractTexture texture = Compat.uploadTexture("serverlist " + key, image, smooth);
-            Minecraft.getInstance().getTextureManager().register(id, texture);
+            Compat.registerTexture(id, "serverlist " + key, image, smooth);
             Entry previous = READY.put(key, new Entry(new Tex(id, image.getWidth(), image.getHeight(), decoded.accent()),
                     (long) image.getWidth() * image.getHeight() * 4));
             if (previous != null) {

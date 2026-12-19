@@ -5,6 +5,7 @@ import cc.serverlist.featured.compat.Compat;
 import cc.serverlist.featured.FeaturedClient;
 import cc.serverlist.featured.api.Categories;
 import cc.serverlist.featured.api.Featured;
+import cc.serverlist.featured.api.HostNetworks;
 import cc.serverlist.featured.api.ServerListApi;
 import cc.serverlist.featured.api.Social;
 import cc.serverlist.featured.api.TrackedServer;
@@ -498,6 +499,8 @@ public class FeaturedScreen extends Screen {
     private int fieldX, fieldW;
     /** The header, laid out in {@link #layout}: tabs, Esc, the head, the gear. */
     private int tabsX, tabsW, escX, escW, meXPos, settingsXPos, discordXPos, lobbyXPos, updateX;
+    /** The network switch beside the tabs ([SwiftServers | All servers]); width 0 when off a network. */
+    private int hostToggleX, hostSegW0, hostSegW1;
     private final int[] tabX = new int[3];
     private final int[] tabW = new int[3];
     /** The update button's width, 0 while it is hidden; the search field gives it room. */
@@ -521,6 +524,24 @@ public class FeaturedScreen extends Screen {
             return new FeaturedScreen(new net.minecraft.client.gui.screens.TitleScreen());
         }
         return next;
+    }
+
+    /** A server whose page opens as soon as the page has it. */
+    private String openOnLoad;
+
+    /** A search to start with, set before the page opens (a partner lobby's search). */
+    private String pendingQuery;
+
+    /** Opens on the page with this server's card on top once it is in hand (a partner lobby asked). */
+    public FeaturedScreen openingServer(String slug) {
+        openOnLoad = slug;
+        return this;
+    }
+
+    /** Opens searching for {@code q}. */
+    public FeaturedScreen searching(String q) {
+        pendingQuery = q;
+        return this;
     }
 
     public FeaturedScreen(Screen parent) {
@@ -547,6 +568,11 @@ public class FeaturedScreen extends Screen {
         search.setTextColor(WHITE);
         updateSearchHint();
         search.setMaxLength(64);
+        if (pendingQuery != null) {
+            search.setValue(pendingQuery.length() > 64 ? pendingQuery.substring(0, 64) : pendingQuery);
+            query = search.getValue();
+            pendingQuery = null;
+        }
         search.setResponder(q -> {
             if (slashFocus) {
                 // The "/" that focused the field arrives as a character too: drop it.
@@ -669,6 +695,15 @@ public class FeaturedScreen extends Screen {
                 default -> { }
             }
         }
+        if (openOnLoad != null) {
+            TrackedServer wanted = serverFor(openOnLoad);
+            if (wanted != null) {
+                openOnLoad = null;
+                // Grown from the middle of the screen, as there is no tile on a page to grow from.
+                detail.open(new Card(wanted, (width - cardW) / 2, (height - CARD_H) / 2, cardW, CARD_H, false, "lobby", 0));
+                return;
+            }
+        }
         String slug = FeaturedClient.devEnv("SERVERLIST_AUTO_DETAIL");
         TrackedServer s = slug == null || devDetailDone ? null : serverFor(slug);
         if (s != null) {
@@ -718,6 +753,9 @@ public class FeaturedScreen extends Screen {
 
     /** The API's row with this id, or null. */
     private Featured.Row rowSource(String id) {
+        if (id != null && id.startsWith(HOST_ROW_PREFIX)) {
+            return hostRows.get(id);
+        }
         if (featured == null || id == null) {
             return null;
         }
@@ -850,11 +888,17 @@ public class FeaturedScreen extends Screen {
             tx += tabW[i];
         }
         tabsW = tx + 2 - x0;
+        HostNetworks.Network network = HostNetworks.current();
+        // The network switch: two stacked buttons in the bottom-left corner.
+        hostSegW0 = network == null ? 0 : Math.max(font.width(tiny(network.name())), font.width(tiny("All servers"))) + 20;
+        hostSegW1 = hostSegW0;
+        hostToggleX = 8;
         // On a narrow window things give way so the search field keeps room: first the lobby
         // button, then Esc's word, then the Discord button.
         for (int squeeze = 0; squeeze < 4; squeeze++) {
             escShort = squeeze >= 2;
-            discordShown = squeeze < 3;
+            // A network's page is the network's, not ours: no Discovery Discord button on it.
+            discordShown = squeeze < 3 && hostPage() == null;
             escW = font.width(tiny("Esc")) + 8 + 10 + (escShort ? 0 : 6 + font.width(escLabel()));
             escX = x1 - escW;
             meXPos = escX - 5 - BAR_CONTROL_H;
@@ -1139,6 +1183,9 @@ public class FeaturedScreen extends Screen {
      * A server in both comes from the featured page, which knows its tags and art.
      */
     private List<TrackedServer> searchPool() {
+        if (!hostServers.isEmpty() && hostPage() != null) {
+            return hostServers;
+        }
         if (searchable != null) {
             return searchable;
         }
@@ -1193,6 +1240,173 @@ public class FeaturedScreen extends Screen {
             }
         }));
     }
+
+    // ---- a hosting network's own page ----------------------------------------------
+
+    /**
+     * The rows of a hosting network's page, by id, while the player is on one of its addresses
+     * (see HostNetworks); empty otherwise. Rebuilt by {@link #hostPageRows}.
+     */
+    private final Map<String, Featured.Row> hostRows = new LinkedHashMap<>();
+    /** The network's servers, busiest first, the server the player is on left out. */
+    private List<TrackedServer> hostServers = List.of();
+    /** On a network's page whose servers haven't arrived yet: the loading cards show. */
+    private boolean hostWaiting;
+
+    /** The categories a network's listings are filed under, in the order its own site shows them. */
+    private static final String[][] HOST_CATEGORIES = {
+            {"smp", "SMP"}, {"pvp", "PvP"}, {"minigames", "Minigames"}, {"creative", "Creative"},
+            {"modded", "Modded"}, {"other", "Other"}};
+
+    /** The network whose page is showing, or null for the normal page. */
+    private HostNetworks.Network hostPage() {
+        return HostNetworks.pageFor();
+    }
+
+    /**
+     * On a hosting network's address the whole front page is that network's: its busiest
+     * servers, its events, its own picks and a row per category, with chips to switch to the
+     * whole list and to its website. Null when not on a network (or the player left its page),
+     * and while its feed is loading, when the normal page shows meanwhile.
+     */
+    private List<Row> hostPageRows() {
+        hostRows.clear();
+        hostServers = List.of();
+        HostNetworks.Network n = hostPage();
+        if (n == null) {
+            return null;
+        }
+        hostWaiting = false;
+        List<TrackedServer> all = HostNetworks.servers(n, () -> {
+            if (query.isBlank()) {
+                carousel = carouselSlots();
+                recompute();
+            }
+        });
+        if (all == null) {
+            // Still coming: the network's page waits with the loading cards rather than
+            // flashing the whole list first. If the fetch failed, the whole list it is.
+            hostWaiting = !HostNetworks.failed(n);
+            return null;
+        }
+        String here = HostNetworks.here();
+        List<TrackedServer> servers = new ArrayList<>();
+        for (TrackedServer s : all) {
+            if (!s.host().equals(here)) {
+                servers.add(s);
+            }
+        }
+        hostServers = servers;
+        if (servers.isEmpty()) {
+            return null;
+        }
+        int live = 0;
+        int playing = 0;
+        List<TrackedServer> events = new ArrayList<>();
+        List<TrackedServer> trending = new ArrayList<>();
+        List<TrackedServer> gems = new ArrayList<>();
+        Map<String, List<TrackedServer>> byCategory = new LinkedHashMap<>();
+        for (TrackedServer s : servers) {
+            if (s.online()) {
+                live++;
+                playing += s.players();
+            }
+            HostNetworks.Info info = HostNetworks.info(s);
+            if (info == null) {
+                continue;
+            }
+            if (info.event() != null) {
+                events.add(s);
+            }
+            if (info.trending()) {
+                trending.add(s);
+            }
+            if (info.gem()) {
+                gems.add(s);
+            }
+            if (info.category() != null) {
+                byCategory.computeIfAbsent(info.category(), k -> new ArrayList<>()).add(s);
+            }
+        }
+        // A row has to fill the width or it isn't shown: a strip of two cards and a hole looks
+        // broken. Small picks fold into one "Picked by" row; small categories into "More".
+        int fill = Math.max(4, columns);
+        addHostRow("popular", "Popular on " + n.name(), live + " online \u00b7 " + fmt(playing) + " playing", servers);
+        List<TrackedServer> picked = new ArrayList<>();
+        for (List<TrackedServer> group : List.of(events, trending, gems)) {
+            for (TrackedServer s : group) {
+                if (!picked.contains(s)) {
+                    picked.add(s);
+                }
+            }
+        }
+        if (events.size() >= fill) {
+            addHostRow("events", "Events", events.size() + " happening", events);
+        }
+        if (trending.size() >= fill) {
+            addHostRow("trending", "Trending", "picked by " + n.name(), trending);
+        }
+        if (gems.size() >= fill) {
+            addHostRow("gems", "Hidden gems", "small servers worth a look", gems);
+        }
+        // Everything with art from the network's Discover: its showcase.
+        List<TrackedServer> showcase = new ArrayList<>(picked);
+        for (TrackedServer s : servers) {
+            if (s.bannerCard() != null && !showcase.contains(s)) {
+                showcase.add(s);
+            }
+        }
+        if (showcase.size() >= fill) {
+            addHostRow("discover", "On " + n.name() + " Discover", "listed and reviewed by " + n.name(), showcase);
+        }
+        List<TrackedServer> more = new ArrayList<>();
+        for (String[] cat : HOST_CATEGORIES) {
+            List<TrackedServer> list = byCategory.get(cat[0]);
+            if (list == null) {
+                continue;
+            }
+            if (list.size() < fill || "other".equals(cat[0])) {
+                more.addAll(list);
+                continue;
+            }
+            int on = 0;
+            for (TrackedServer s : list) {
+                on += s.players();
+            }
+            addHostRow("cat:" + cat[0], cat[1], list.size() + " servers \u00b7 " + fmt(on) + " playing", list);
+        }
+        if (!more.isEmpty()) {
+            more.sort((a, b) -> Integer.compare(b.players(), a.players()));
+            addHostRow("more", "More servers", more.size() + (more.size() == 1 ? " server" : " servers"), more);
+        }
+        List<Row> out = new ArrayList<>();
+        for (Featured.Row r : hostRows.values()) {
+            out.add(Row.of(r));
+        }
+        return out;
+    }
+
+    private void addHostRow(String id, String title, String subtitle, List<TrackedServer> servers) {
+        if (!servers.isEmpty()) {
+            hostRows.put(HOST_ROW_PREFIX + id, Featured.Row.local(HOST_ROW_PREFIX + id, title, subtitle, servers));
+        }
+    }
+
+    /** The carousel on a network's page: its busiest running servers that have art. */
+    private List<Featured.Slot> hostCarousel() {
+        List<Featured.Slot> out = new ArrayList<>();
+        for (TrackedServer s : hostServers) {
+            if (s.bannerCard() != null && (s.online() || out.size() < 3)) {
+                out.add(new Featured.Slot(s, false));
+            }
+            if (out.size() >= 6) {
+                break;
+            }
+        }
+        return out;
+    }
+
+    private static final String HOST_ROW_PREFIX = "host:";
 
     /**
      * "Recently played": the servers this player has logged into, most recent first, as a strip
@@ -1364,6 +1578,16 @@ public class FeaturedScreen extends Screen {
             List<Row> built = new ArrayList<>();
             Map<String, TrackedServer> known = knownByAddress();
             // Either local row can be turned off in the settings.
+            List<Row> hostPage = hostPageRows();
+            if (hostPage != null) {
+                hero = null;
+                topLayout(false);
+                rows = spreadOut(hostPage);
+                carousel = carouselSlots();
+            } else if (hostWaiting) {
+                rows = List.of();
+                carousel = List.of();
+            } else {
             Row recent = Telemetry.config().showRecent ? recentRow(known) : null;
             if (recent != null) {
                 built.add(recent);
@@ -1424,6 +1648,7 @@ public class FeaturedScreen extends Screen {
                 built.add(Math.min(favouritesAt, built.size()), favourites);
             }
             rows = spreadOut(built);
+            }
         }
         if (selected != null && rowOf(selected) < 0 && !shown.contains(selected) && selected != hero) {
             selected = null;
@@ -1591,8 +1816,14 @@ public class FeaturedScreen extends Screen {
             data.motd = CommonComponents.EMPTY;
             data.status = CommonComponents.EMPTY;
             ServerData target = data;
+            boolean paced = HostNetworks.forAddress(s.address()) != null;
             PING_POOL.submit(() -> {
                 try {
+                    if (paced) {
+                        // A network's servers all sit behind one proxy, which takes only so
+                        // many connections from an address at once and refuses the rest.
+                        HostNetworks.awaitPingSlot();
+                    }
                     Compat.pingServer(minecraft, pinger, target, () -> {
                     }, () -> {
                         target.setState(
@@ -1604,9 +1835,11 @@ public class FeaturedScreen extends Screen {
                         }
                     });
                 } catch (UnknownHostException e) {
+                    FeaturedClient.LOGGER.warn("Ping: {} did not resolve", s.address());
                     target.setState(ServerData.State.UNREACHABLE);
                     target.motd = Component.translatable("multiplayer.status.cannot_resolve").withStyle(ChatFormatting.RED);
                 } catch (Exception e) {
+                    FeaturedClient.LOGGER.warn("Ping: {} not reached: {}", s.address(), e.toString());
                     target.setState(ServerData.State.UNREACHABLE);
                     target.motd = Component.translatable("multiplayer.status.cannot_connect").withStyle(ChatFormatting.RED);
                 }
@@ -1631,6 +1864,15 @@ public class FeaturedScreen extends Screen {
     }
 
     void join(TrackedServer s, Card from) {
+        String command = HostNetworks.joinCommandFor(s);
+        if (command != null && minecraft.player != null) {
+            // On a partner's lobby: through the lobby's own command, no reconnect.
+            closeReason = "join";
+            Telemetry.pageJoin(RecentServers.reportable(s), from != null ? from.row() : null, from != null ? from.pos() : -1, false);
+            Compat.setScreen(minecraft, null);
+            minecraft.player.connection.sendCommand(command.startsWith("/") ? command.substring(1) : command);
+            return;
+        }
         ServerData data = liveFor(s);
         closeReason = "join";
         flushSearch(from != null && "search".equals(from.row()) ? RecentServers.reportable(s) : null);
@@ -1750,6 +1992,18 @@ public class FeaturedScreen extends Screen {
         boolean left = event.button() == InputConstants.MOUSE_BUTTON_LEFT;
         double sx = event.x();
         double sy = event.y();
+        if (left && hostSegW0 > 0 && HostNetworks.current() != null) {
+            for (int i = 0; i < 2; i++) {
+                if (inside(sx, sy, hostToggleX, hostSwitchY(i), hostSegW0, BAR_CONTROL_H)) {
+                    boolean wantHost = i == 0;
+                    if (wantHost != (hostPage() != null)) {
+                        click();
+                        runLink(wantHost ? "host:back" : "host:leave");
+                    }
+                    return true;
+                }
+            }
+        }
         if (left && sy < HEADER_H) {
             for (int i = 0; i < tabX.length; i++) {
                 if (inside(sx, sy, tabX[i], BAR_Y, tabW[i], BAR_CONTROL_H)) {
@@ -1838,6 +2092,25 @@ public class FeaturedScreen extends Screen {
             }
         } else if (action.startsWith("chip:")) {
             openSeeAll(action.substring(5));
+        } else if (action.equals("host:leave") || action.equals("host:back")) {
+            boolean back = action.equals("host:back");
+            HostNetworks.Network n = HostNetworks.current();
+            HostNetworks.showPage(back);
+            tab = Tab.DISCOVER;
+            Telemetry.event("host_page", "network", n != null ? n.id() : null, "show", back);
+            seeAll = false;
+            seeAllRow = null;
+            scroll = 0;
+            carouselPos = carouselTarget = 0;
+            recompute();
+            carousel = carouselSlots();
+            rebuildWidgets(); // the header gains or loses the Discord button
+        } else if (action.equals("host:web")) {
+            HostNetworks.Network n = HostNetworks.current();
+            if (n != null) {
+                Telemetry.event("host_web", "network", n.id());
+                openLink(n.fullListUrl());
+            }
         } else if (action.startsWith("seeall:")) {
             openSeeAll(action.substring(7));
         } else if (action.equals("carousel:prev")) {
@@ -2273,6 +2546,7 @@ public class FeaturedScreen extends Screen {
         }
         drawNotice(g);
         drawHeader(g, modal ? -1 : mouseX, modal ? -1 : mouseY);
+        drawHostSwitch(g, modal ? -1 : mouseX, modal ? -1 : mouseY);
         if (modal) {
             // A layer of its own: within one, text is drawn after shapes, so the page's words
             // would show through the panel.
@@ -2287,6 +2561,32 @@ public class FeaturedScreen extends Screen {
      * Discover / Saved / Recent tabs, the search field, the filter, settings and the player's
      * head, and Esc. The widgets themselves (the text in the field, the gear) draw after this.
      */
+    /** Top edge of the network switch's button {@code i} (0 = the network, 1 = All servers). */
+    private int hostSwitchY(int i) {
+        return height - 8 - (2 - i) * BAR_CONTROL_H - (1 - i) * 4;
+    }
+
+    /**
+     * On a hosting network, two stacked buttons in the bottom-left corner: the network's own
+     * page, and the whole list. The one showing is the light pill.
+     */
+    private void drawHostSwitch(GuiGraphicsExtractor g, int mouseX, int mouseY) {
+        HostNetworks.Network network = HostNetworks.current();
+        if (hostSegW0 == 0 || network == null) {
+            return;
+        }
+        boolean onHost = hostPage() != null;
+        String[] labels = {tiny(network.name()), tiny("All servers")};
+        for (int i = 0; i < 2; i++) {
+            int y = hostSwitchY(i);
+            boolean on = (i == 0) == onHost;
+            boolean hover = !on && inside(mouseX, mouseY, hostToggleX, y, hostSegW0, BAR_CONTROL_H);
+            Round.fill(g, hostToggleX, y, hostSegW0, BAR_CONTROL_H, RADIUS, on ? PILL : hover ? PANEL_HOVER : 0xE0101412);
+            Round.outline(g, hostToggleX, y, hostSegW0, BAR_CONTROL_H, RADIUS, on ? PILL : hover ? 0x8CFFFFFF : 0x33FFFFFF);
+            g.text(font, labels[i], hostToggleX + (hostSegW0 - font.width(labels[i])) / 2 + 1, tinyY(y, BAR_CONTROL_H), on ? PILL_TEXT : hover ? WHITE : MUTED, false);
+        }
+    }
+
     private void drawHeader(GuiGraphicsExtractor g, int mouseX, int mouseY) {
         // The page scrolls up under the bar and fades out just before it.
         g.fillGradient(0, HEADER_H - 2, width, HEADER_H + 6, OVERLAY_EDGE, 0x00000000);
@@ -2490,6 +2790,9 @@ public class FeaturedScreen extends Screen {
 
     /** "3,108 servers online": the Top row's length, plus the hero it leaves out. */
     private int onlineTotal() {
+        if (!hostServers.isEmpty() && hostPage() != null) {
+            return hostServers.size();
+        }
         if (featured == null) {
             return 0;
         }
@@ -2513,7 +2816,8 @@ public class FeaturedScreen extends Screen {
         strips.clear();
         links.clear();
         boolean searching = !query.isBlank() && shown.isEmpty() && searchable == null && !searchFailed;
-        if ((featured == null && error == null) || searching) {
+        boolean hostLoading = hostWaiting && tab == Tab.DISCOVER && !seeAll && query.isBlank();
+        if ((featured == null && error == null) || searching || hostLoading) {
             drawSkeleton(g, searching);
             return;
         }
@@ -2793,7 +3097,9 @@ public class FeaturedScreen extends Screen {
             }
             if (onScreen) {
                 drawRowTitle(g, row, y, mouseX, mouseY);
-                g.enableScissor(innerX, stripY, innerX + innerW, stripY + cardH);
+                // A little room above and below: scaled, the clip's edge lands on a fraction of
+                // a pixel and shaved the cards' rounded bottom corners square.
+                g.enableScissor(innerX, stripY - 3, innerX + innerW, stripY + cardH + 3);
                 int offset = Math.round(ss.current);
                 for (int i = 0; i < row.servers().size(); i++) {
                     int x = innerX + i * row.pitch() - offset;
@@ -2857,6 +3163,12 @@ public class FeaturedScreen extends Screen {
     private static final long CAROUSEL_REST_MS = 7000;
 
     private List<Featured.Slot> carouselSlots() {
+        if (!hostServers.isEmpty() && hostPage() != null) {
+            List<Featured.Slot> host = hostCarousel();
+            if (!host.isEmpty()) {
+                return host;
+            }
+        }
         if (featured == null) {
             return List.of();
         }
@@ -2922,7 +3234,10 @@ public class FeaturedScreen extends Screen {
         }
         int base = (int) Math.floor(carouselPos);
         float frac = carouselPos - base;
-        for (int k = -1; k <= 3; k++) {
+        // Up to five tiles show at once: a peek, three whole and a peek. While the slide eases in,
+        // the position sits just short of the next whole number for a second or so, which leaves
+        // the right peek's tile at k = 4, so the loop goes that far (tiles off the band are skipped).
+        for (int k = -1; k <= 4; k++) {
             int idx = Math.floorMod(base + k, n);
             Featured.Slot slot = carousel.get(idx);
             int x = Math.round(carouselL + (k - frac) * pitch);
@@ -2933,8 +3248,10 @@ public class FeaturedScreen extends Screen {
             int inR = Math.min(x + tw, carouselR);
             boolean hovered = inR > inL && inside(mouseX, mouseY, inL, y, inR - inL, th);
             if (inR > inL) {
-                // The part inside the content: the art at full strength, clipped to it.
-                g.enableScissor(inL, y, inR, y + th);
+                // The part inside the content: the art at full strength, clipped to it, reaching
+                // a unit under a peek so the two never leave a gap between them.
+                // The hover frame's own edges sit on those lines too, so they stay inside.
+                clip(g, inL == carouselL ? inL - 2 : inL, y - 1, inR == carouselR ? inR + 2 : inR, y + th + 1);
                 Card card = new Card(slot.server(), x, y, tw, th, false, "carousel", idx);
                 if (x >= carouselL - 1 && x + tw <= carouselR + 1) {
                     cards.add(card);
@@ -2954,16 +3271,38 @@ public class FeaturedScreen extends Screen {
             // Icon, name and counts: whole where the art is, and in the peeks fading with it,
             // a thin slice at a time, so a tile looks the same wherever it is.
             if (inR > inL) {
-                g.enableScissor(inL, y, inR, y + th);
+                clip(g, inL, y, inR, y + th);
                 drawCarouselInfo(g, slot, x, y, tw, th, 1f, hovered, mouseX, mouseY);
                 g.disableScissor();
             }
             peekInfo(g, slot, x, y, tw, th, Math.max(x, innerX), Math.min(x + tw, carouselL));
             peekInfo(g, slot, x, y, tw, th, Math.max(x, carouselR), Math.min(x + tw, innerX + innerW));
         }
+        if (hoverFrame != null) {
+            // The hover frame, in the server's own colour (soft white when it has none), a layer
+            // above the art so the banner can't cover its sides.
+            g.nextStratum();
+            Round.outline(g, hoverFrame[0], hoverFrame[1], hoverFrame[2], hoverFrame[3], hoverFrame[4], hoverFrameColor);
+            hoverFrame = null;
+        }
         // Clicking a peeking tile moves the carousel that way.
         links.add(new Link("carousel:prev", innerX, y, carouselL - innerX, th));
         links.add(new Link("carousel:next", carouselR, y, innerX + innerW - carouselR, th));
+    }
+
+    /**
+     * A clip in page units that meets its neighbours exactly. Vanilla floors the clip's left
+     * edge and its width separately, so under the side-padding scale two slices that share an
+     * edge come out a GUI pixel apart, which striped the carousel's fading peeks and left a dark
+     * seam between a tile and its peek. Here both edges are rounded the same way, in screen units.
+     */
+    private static void clip(GuiGraphicsExtractor g, int x0, int y0, int x1, int y1) {
+        org.joml.Vector2f a = g.pose().transformPosition(x0, y0, new org.joml.Vector2f());
+        org.joml.Vector2f b = g.pose().transformPosition(x1, y1, new org.joml.Vector2f());
+        g.pose().pushMatrix();
+        g.pose().identity();
+        g.enableScissor(Math.round(a.x), Math.round(a.y), Math.round(b.x), Math.round(b.y));
+        g.pose().popMatrix();
     }
 
     /** How strongly the peek shows at {@code mid}: nothing at the content's edge, whole by the tiles. */
@@ -2981,7 +3320,7 @@ public class FeaturedScreen extends Screen {
             if (a < 0.04f) {
                 continue;
             }
-            g.enableScissor(sx, y, ex, y + h);
+            clip(g, sx, y, ex, y + h);
             drawCarouselInfo(g, slot, x, y, w, h, a, false, -1, -1);
             g.disableScissor();
         }
@@ -3004,8 +3343,27 @@ public class FeaturedScreen extends Screen {
             Round.fill(g, x, y + h - CAROUSEL_BAND, w, CAROUSEL_BAND, r, 0xB80C100E, false, true);
         }
         if (hovered) {
-            Round.outline(g, x, y, w, h, r, 0xCCFFFFFF);
+            // Drawn after the whole carousel, a layer up (see drawCarousel): in this one the
+            // banner, an image, draws after shapes and hid the frame's sides.
+            hoverFrame = new int[]{x, y, w, h, r};
+            int accent = Artwork.accent(s, ping);
+            hoverFrameColor = accent == 0 ? 0x59FFFFFF : 0xE6000000 | (lift(accent) & 0xFFFFFF);
         }
+    }
+
+    /** The hovered carousel tile's frame, waiting to be drawn above the art: x, y, w, h, radius. */
+    private int[] hoverFrame;
+    private int hoverFrameColor;
+
+    /** {@code c} brought up to a readable brightness, keeping its hue: a dark logo's colour still shows on the dark page. */
+    static int lift(int c) {
+        int r = (c >> 16) & 0xFF, gr = (c >> 8) & 0xFF, b = c & 0xFF;
+        int max = Math.max(r, Math.max(gr, b));
+        if (max >= 170 || max == 0) {
+            return c;
+        }
+        float k = 170f / max;
+        return (Math.min(255, Math.round(r * k)) << 16) | (Math.min(255, Math.round(gr * k)) << 8) | Math.min(255, Math.round(b * k));
     }
 
     private static final int CAROUSEL_BAND = 26;
@@ -3217,6 +3575,24 @@ public class FeaturedScreen extends Screen {
             right = prevX - 8;
         }
         int x = innerX;
+        HostNetworks.Network network = HostNetworks.current();
+        if (network != null && hostPage() != null && !hostServers.isEmpty()) {
+            // A network's page: its own All and categories, then a way out to the whole list
+            // and one to the network's site.
+            x = drawChipPill(g, x, y, tiny(network.name()) + " \u00b7 " + fmt(onlineTotal()), !seeAll || seeAllRow == null || !seeAllRow.startsWith("host:cat:"), "chip:all", right, mouseX, mouseY);
+            for (String[] cat : HOST_CATEGORIES) {
+                String id = HOST_ROW_PREFIX + "cat:" + cat[0];
+                if (hostRows.containsKey(id)) {
+                    int next = drawChipPill(g, x, y, tiny(cat[1]), seeAll && id.equals(seeAllRow), "chip:" + id, right, mouseX, mouseY);
+                    if (next == x) {
+                        return;
+                    }
+                    x = next;
+                }
+            }
+            drawChipPill(g, x + 6, y, tiny("swiftservers.org".equals(network.domain()) ? "Website" : network.domain()) + " \u2197", false, "host:web", right, mouseX, mouseY);
+            return;
+        }
         String all = tiny("All") + " · " + fmt(onlineTotal());
         boolean allOn = !seeAll || seeAllRow == null;
         x = drawChipPill(g, x, y, all, allOn, "chip:all", right, mouseX, mouseY);
@@ -3264,10 +3640,14 @@ public class FeaturedScreen extends Screen {
     record FriendHit(int x, int y, int w, int h, UUID id) {
     }
 
-    /** The friends strip shows once there is someone in it, or a request waiting. */
+    /**
+     * The friends strip shows whenever friends work, even empty: its Add tile is the only way to
+     * send a first request, so hiding it until there was someone in it left new players stuck.
+     */
     private boolean showFriends() {
         Friends.Snapshot snap = Friends.snapshot();
-        return !rows.isEmpty() && (!snap.friends().isEmpty() || !snap.incoming().isEmpty());
+        return !rows.isEmpty() && (!snap.friends().isEmpty() || !snap.incoming().isEmpty()
+                || snap.loaded() && snap.unavailable() == null);
     }
 
     /** The names of friends on this server. */
@@ -3283,6 +3663,13 @@ public class FeaturedScreen extends Screen {
 
     /** A server by slug, from anything the page has loaded; null when it hasn't seen it. */
     TrackedServer serverFor(String slug) {
+        if (slug != null) {
+            for (TrackedServer s : hostServers) {
+                if (s.slug().equalsIgnoreCase(slug)) {
+                    return s;
+                }
+            }
+        }
         if (slug == null || featured == null) {
             return null;
         }
@@ -3389,10 +3776,8 @@ public class FeaturedScreen extends Screen {
                     g.text(font, n, bx + (bw - font.width(n) + 1) / 2, by + 2, WHITE);
                 }
                 centredOn(g, tiny("Add"), hx + HEAD / 2, y + HEAD + 4, WHITE, true);
+                // The red badge carries the request count; a "2 new" line here sat on top of "Friends".
                 centredOn(g, tiny("Friends"), hx + HEAD / 2, y + HEAD + 4 + FRIENDS_SUB_H, WHITE, true);
-                if (waiting > 0) {
-                    centredOn(g, tiny(waiting + " new"), hx + HEAD / 2, y + HEAD + 14, MUTED, false);
-                }
                 if (hint != null && hintRoom > 40) {
                     g.text(font, truncate(hint, hintRoom), hintX, y + (HEAD - 8) / 2, hover ? WHITE : MUTED, false);
                 }
@@ -3527,7 +3912,7 @@ public class FeaturedScreen extends Screen {
 
     /** The green dot and "18,686 ᴏɴʟɪɴᴇ"; red when the server can't be reached. */
     private void drawOnline(GuiGraphicsExtractor g, TrackedServer s, ServerData ping, int x, int y, int room) {
-        boolean down = ping.state() == ServerData.State.UNREACHABLE;
+        boolean down = unreachable(s, ping);
         boolean waiting = ping.state() == ServerData.State.INITIAL || ping.state() == ServerData.State.PINGING;
         Icons.PERSON.draw(g, x, y - 1, down ? 0xFFFF8080 : 0xFFD0D6D2);
         int tx = x + Icons.PERSON_ADVANCE;
@@ -3538,9 +3923,19 @@ public class FeaturedScreen extends Screen {
         g.text(font, truncate(text, room - Icons.PERSON_ADVANCE), tx, y, down ? RED : waiting ? MUTED_DIM : MUTED, false);
     }
 
+    /**
+     * Whether a card says "can't connect". A failed ping says so, except for a server its own
+     * network lists as running: the network knows better than one refused ping, so the card
+     * keeps the network's count.
+     */
+    static boolean unreachable(TrackedServer s, ServerData ping) {
+        return ping.state() == ServerData.State.UNREACHABLE
+                && !(s.online() && HostNetworks.forAddress(s.address()) != null);
+    }
+
     /** "18,686 ᴏɴʟɪɴᴇ", live when the ping has a count, else the tracker's. */
     static String onlineText(TrackedServer s, ServerData ping) {
-        if (ping.state() == ServerData.State.UNREACHABLE) {
+        if (unreachable(s, ping)) {
             return tiny("can't connect");
         }
         int n = ping.players != null && (ping.state() == ServerData.State.SUCCESSFUL || ping.state() == ServerData.State.INCOMPATIBLE)
@@ -4064,7 +4459,7 @@ public class FeaturedScreen extends Screen {
         if (ping.players != null && (ping.state() == ServerData.State.SUCCESSFUL || ping.state() == ServerData.State.INCOMPATIBLE)) {
             return fmt(ping.players.online()) + " online";
         }
-        if (ping.state() == ServerData.State.UNREACHABLE) {
+        if (unreachable(s, ping)) {
             return "can't connect";
         }
         return fmt(s.players()) + " online";

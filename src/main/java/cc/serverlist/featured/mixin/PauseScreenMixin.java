@@ -30,8 +30,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(value = PauseScreen.class, priority = 2000)
 public abstract class PauseScreenMixin extends Screen {
+    //? if <26.4 {
     @Shadow
     private Button disconnectButton;
+    //?}
 
     @Unique
     private boolean serverlist$placed;
@@ -56,7 +58,12 @@ public abstract class PauseScreenMixin extends Screen {
         }
 
         Screen self = this;
+        //? if <26.4 {
         Button under = this.disconnectButton;
+        //?} else {
+        /*// 26.4 builds Disconnect inline and keeps no field for it; it is still the bottom row.
+        Button under = serverlist$lowestButton();
+        *///?}
         int[][] spots = under != null
                 ? new int[][]{
                         {under.getX(), under.getY() + under.getHeight() + 4, under.getWidth()},
@@ -66,7 +73,10 @@ public abstract class PauseScreenMixin extends Screen {
             if (serverlist$overlaps(spot[0], spot[1], spot[2], 20) || spot[1] + 20 > this.height) {
                 continue;
             }
-            this.addRenderableWidget(new DiscoveryButton(spot[0], spot[1], spot[2], 20, Component.literal("Discovery"),
+            this.addRenderableWidget(new DiscoveryButton(spot[0], spot[1], spot[2], 20,
+                    // Translatable (with a fallback, no lang file needed) so OneClient's pause menu, which
+                    // files plain-text mod buttons under "More", lists it as a main row like Mod Menu's.
+                    Component.translatableWithFallback("serverlist.discovery", "Discovery"),
                         b -> Compat.setScreen(this.minecraft, new FeaturedScreen(self))));
             return;
         }
@@ -80,6 +90,20 @@ public abstract class PauseScreenMixin extends Screen {
         return FeaturedScreen.afterDisconnect(next);
     }
     *///?}
+
+    /** The bottom-most visible button: Disconnect, in vanilla's pause menu. */
+    @Unique
+    private Button serverlist$lowestButton() {
+        Button lowest = null;
+        for (GuiEventListener child : this.children()) {
+            if (child instanceof Button button && button.visible
+                    && (lowest == null || button.getY() > lowest.getY()
+                        || button.getY() == lowest.getY() && button.getWidth() > lowest.getWidth())) {
+                lowest = button;
+            }
+        }
+        return lowest;
+    }
 
     @Unique
     private boolean serverlist$overlaps(int x, int y, int w, int h) {

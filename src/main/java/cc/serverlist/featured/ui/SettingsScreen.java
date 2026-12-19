@@ -378,6 +378,12 @@ public final class SettingsScreen extends Screen {
                     c.showRecent = on;
                     save();
                 }));
+                out.add(new Toggle("Partner lobbies", () -> "Hosts like SwiftServers can open Discovery from their lobby",
+                        () -> "Their lobby menu (the compass) opens this page instead. Off, you get theirs.",
+                        () -> c.partnerOpen, on -> {
+                    c.partnerOpen = on;
+                    save();
+                }));
                 out.add(new Toggle("Favourites", () -> "The servers you starred, as a strip",
                         () -> "Hiding the row keeps your stars.",
                         () -> c.showFavourites, on -> {

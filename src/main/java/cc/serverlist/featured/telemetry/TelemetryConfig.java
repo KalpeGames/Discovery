@@ -24,6 +24,7 @@ import java.util.UUID;
  *   "titleButton": "auto",      // auto | multiplayer | realms | mods | corner | hidden
  *   "pauseButton": true,        // the Discovery button on the pause menu
  *   "showRecent": true,         // the "Recently played" row
+ *   "partnerOpen": true,        // a partner network's lobby may open Discovery (its compass)
  *   "showFavourites": true,     // the "Favourites" row
  *   "sidePadding": 0,           // 0-5: room left and right of the page, which scales down to fit
  *   "showCracked": false,       // cracked servers in search, browsing and their own strip
@@ -48,6 +49,8 @@ public final class TelemetryConfig {
     public String titleButton = "auto";
     public boolean pauseButton = true;
     public boolean showRecent = true;
+    /** A partner network's lobby may open Discovery in place of its own menu (see PartnerChannel). */
+    public boolean partnerOpen = true;
     public boolean showFavourites = true;
     /** 0 (none) to {@link #SIDE_PADDING_MAX}: the page's side margins; see FeaturedScreen.layout. */
     public int sidePadding;
@@ -94,6 +97,9 @@ public final class TelemetryConfig {
             }
             if (o.has("pauseButton")) {
                 c.pauseButton = o.get("pauseButton").getAsBoolean();
+            }
+            if (o.has("partnerOpen")) {
+                c.partnerOpen = o.get("partnerOpen").getAsBoolean();
             }
             if (o.has("showRecent")) {
                 c.showRecent = o.get("showRecent").getAsBoolean();
@@ -155,6 +161,7 @@ public final class TelemetryConfig {
         o.addProperty("titleButton", titleButton);
         o.addProperty("pauseButton", pauseButton);
         o.addProperty("showRecent", showRecent);
+        o.addProperty("partnerOpen", partnerOpen);
         o.addProperty("showFavourites", showFavourites);
         o.addProperty("sidePadding", sidePadding);
         o.addProperty("showCracked", showCracked);

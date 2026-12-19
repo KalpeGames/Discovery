@@ -144,7 +144,12 @@ public final class Artwork {
             case HERO -> s.bannerHero();
         };
         String key = key(s, size);
-        return path == null || RemoteTextures.failed(key) ? null : RemoteTextures.get(key, ServerListApi.BASE + path, true);
+        if (path == null || RemoteTextures.failed(key)) {
+            return null;
+        }
+        // A hosting network's own listing carries a whole URL; the tracker's are API paths.
+        String url = path.startsWith("https://") ? path : ServerListApi.BASE + path;
+        return RemoteTextures.get(key, url, true);
     }
 
     private static String key(TrackedServer s, Size size) {

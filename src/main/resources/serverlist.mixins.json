@@ -1,6 +1,7 @@
 {
 	"required": true,
 	"package": "cc.serverlist.featured.mixin",
+	"plugin": "cc.serverlist.featured.mixin.MixinPlugin",
 	"compatibilityLevel": "JAVA_${java}",
 	"client": [
 		"TitleScreenMixin",
@@ -8,6 +9,7 @@
 		"JoinMultiplayerScreenMixin",
 		"ConnectScreenMixin",
 		"ClientPacketListenerMixin",
+		"DiscardedPayloadMixin",
 		"ClientCommonPacketListenerImplMixin",
 		"ClientHandshakePacketListenerImplMixin",
 		"DisconnectedScreenMixin",

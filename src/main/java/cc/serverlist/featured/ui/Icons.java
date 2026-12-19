@@ -122,8 +122,7 @@ final class Icons {
                 }
                 NativeImage image = NativeImage.read(in);
                 try {
-                    Minecraft.getInstance().getTextureManager().register(id,
-                            cc.serverlist.featured.compat.Compat.uploadTexture("serverlist icon " + name, image, false));
+                    cc.serverlist.featured.compat.Compat.registerTexture(id, "serverlist icon " + name, image, false);
                 } finally {
                     image.close();
                 }

@@ -23,6 +23,11 @@ public final class Compat {
     }
 
     /** Opens a screen. 26.2 moved this from Minecraft to its Gui. */
+    /** The screen showing now, or null in game. 26.2 moved this from Minecraft to its Gui. */
+    public static Screen screen(Minecraft minecraft) {
+        return minecraft.screen;
+    }
+
     public static void setScreen(Minecraft minecraft, Screen screen) {
         minecraft.setScreen(screen);
     }
@@ -86,5 +91,18 @@ public final class Compat {
             textureView = device.createTextureView(texture);
             device.createCommandEncoder().writeToTexture(texture, image);
         }
+    }
+
+    /**
+     * Uploads an image and registers it under the id, replacing whatever was there. The image is
+     * copied to the GPU straight away; the caller still owns it and closes it.
+     */
+    public static void registerTexture(net.minecraft.resources.Identifier id, String label, NativeImage image, boolean smooth) {
+        Minecraft.getInstance().getTextureManager().register(id, uploadTexture(label, image, smooth));
+    }
+
+    /** Drops a texture registered with {@link #registerTexture}. */
+    public static void releaseTexture(net.minecraft.resources.Identifier id) {
+        Minecraft.getInstance().getTextureManager().release(id);
     }
 }

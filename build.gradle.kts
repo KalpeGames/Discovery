@@ -2,8 +2,8 @@ plugins {
     // Loom ships as two plugins: `net.fabricmc.fabric-loom` for the unobfuscated releases (26.1 on)
     // and `net.fabricmc.fabric-loom-remap` for the obfuscated 1.21.x ones. Both are declared and the
     // right one is applied per Stonecutter node below (the same arrangement as the KUI project).
-    id("net.fabricmc.fabric-loom") version "1.17.20" apply false
-    id("net.fabricmc.fabric-loom-remap") version "1.17.20" apply false
+    id("net.fabricmc.fabric-loom") version "1.20.2" apply false
+    id("net.fabricmc.fabric-loom-remap") version "1.20.2" apply false
 }
 
 // This script is shared by every version node (versions/<mc>/). Per-node values (Minecraft version,
@@ -146,6 +146,30 @@ stonecutter {
     replacements.regex(eval(current.version, "<1.21.11")) {
         replace("\\bnet\\.minecraft\\.util\\.Util\\b", "net.minecraft.Util")
         reverse("\\bnet\\.minecraft\\.Util\\b", "net.minecraft.util.Util")
+    }
+
+    // 26.4 dropped the mouse and frame-time parameters from the draw methods (the extractor carries
+    // them now), gave GUI pipelines their own class, put a widget's visible flag behind
+    // isVisible/setVisible, and gave Component.visit a third argument, so the old two-argument
+    // form is visitUnbounded.
+    val unpack = "int mouseX = g.mouseX(), mouseY = g.mouseY(); float delta = g.partialTicks();"
+    swap(">=26.4", "public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {",
+        "public void extractRenderState(GuiGraphicsExtractor g) { $unpack")
+    swap(">=26.4", "protected void extractContents(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {",
+        "protected void extractContents(GuiGraphicsExtractor g) { $unpack")
+    swap(">=26.4", "super.extractRenderState(g, mouseX, mouseY, delta)", "super.extractRenderState(g)")
+    swap(">=26.4", "isHoveredOrFocused()", "(isHovered() || isFocused())")
+    swap(">=26.4", "import net.minecraft.client.renderer.RenderPipelines;", "import net.minecraft.client.gui.GuiPipeline;")
+    swap(">=26.4", "RenderPipelines.GUI_TEXTURED", "GuiPipeline.TEXTURED")
+    swap(">=26.4", "motd.visit((style, text) -> {", "motd.visitUnbounded((style, text) -> {")
+    replacements.regex(eval(current.version, ">=26.4")) {
+        replace("\\b(\\w+)\\.visible = ([^;]+);", "$1.setVisible($2);")
+        reverse("\\b(\\w+)\\.setVisible\\(([^;]+)\\);", "$1.visible = $2;")
+    }
+    // Reads only: the lookahead skips assignments, whichever of these two runs first.
+    replacements.regex(eval(current.version, ">=26.4")) {
+        replace("\\b(\\w+)\\.visible\\b(?!\\s*=(?!=))", "$1.isVisible()")
+        reverse("\\b(\\w+)\\.isVisible\\(\\)", "$1.visible")
     }
 }
 
