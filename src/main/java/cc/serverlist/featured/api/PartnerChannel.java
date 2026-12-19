@@ -98,7 +98,10 @@ public final class PartnerChannel {
         }
         // Fetch the network's servers now, so its page is ready by the time it is opened.
         HostNetworks.servers(network, null);
-        ServerboundCustomPayloadPacket hello = registerPacket();
+        if (!network.channel()) {
+            return; // the API has the channel off for this network: its page only
+        }
+        ServerboundCustomPayloadPacket hello = registerPacket(conn);
         if (hello != null) {
             conn.send(hello);
         }
@@ -113,18 +116,30 @@ public final class PartnerChannel {
      * API it is Fabric's own registered type, and a DiscardedPayload sent on it fails to encode
      * (a ClassCastException in Fabric's codec), which disconnects the player. Decoding gives
      * whichever class the codec in charge writes, so the packet always encodes.
+     *
+     * <p>Both buffers are the kind the play connection itself uses, since a mod that swaps the
+     * codec may choose by that. And the packet is written once here before it is sent: one that
+     * fails to encode on the connection ends the session, so one that fails here is not sent.
      */
-    private static ServerboundCustomPayloadPacket registerPacket() {
-        FriendlyByteBuf buf = new FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+    private static ServerboundCustomPayloadPacket registerPacket(ClientPacketListener conn) {
+        FriendlyByteBuf buf = new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), conn.registryAccess());
+        FriendlyByteBuf trial = new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), conn.registryAccess());
         try {
             buf.writeUtf(REGISTER.toString());
             buf.writeBytes(OPEN.toString().getBytes(StandardCharsets.UTF_8));
-            return ServerboundCustomPayloadPacket.STREAM_CODEC.decode(buf);
+            ServerboundCustomPayloadPacket packet = ServerboundCustomPayloadPacket.STREAM_CODEC.decode(buf);
+            ServerboundCustomPayloadPacket.STREAM_CODEC.encode(trial, packet);
+            if (!trial.toString(StandardCharsets.UTF_8).contains(OPEN.toString())) {
+                FeaturedClient.LOGGER.warn("Partner channel not announced: the register message came out without it");
+                return null;
+            }
+            return packet;
         } catch (RuntimeException e) {
             FeaturedClient.LOGGER.warn("Partner channel not announced: {}", e.toString());
             return null;
         } finally {
             buf.release();
+            trial.release();
         }
     }
 
@@ -135,7 +150,7 @@ public final class PartnerChannel {
             FeaturedClient.LOGGER.debug("serverlist:open from a server that isn't a partner, ignored");
             return;
         }
-        if (!Telemetry.config().partnerOpen) {
+        if (!Telemetry.config().partnerOpen || !network.channel()) {
             return;
         }
         if (Compat.screen(mc) != null || mc.player == null) {

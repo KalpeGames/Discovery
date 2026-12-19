@@ -24,16 +24,23 @@ import java.util.concurrent.CompletableFuture;
  * other servers and a link to its full list. Each network publishes its own listing feed;
  * the page reads it directly, so these servers need not be in the tracker at all.
  *
- * <p>SwiftServers is the first. Its Discover API is public, keyless, rate limited to 60 a
- * minute, and its servers all live under {@code swiftservers.org}, with the lobby at
- * {@code play.swiftservers.org}.
+ * <p>Which networks these are comes from the API ({@code /v1/featured/partners}), so one is
+ * added, paused or dropped without a release; see {@link #refresh}. SwiftServers is the first,
+ * and the one built in for a game that has never reached the API. Its Discover API is public,
+ * keyless, rate limited to 60 a minute, and its servers all live under
+ * {@code swiftservers.org}, with the lobby at {@code play.swiftservers.org}.
  */
 public final class HostNetworks {
     private HostNetworks() {
     }
 
-    /** One network: the domain its servers share, and where its feed and full list are. */
-    public record Network(String id, String name, String domain, String feedUrl, String fullListUrl, String directoryUrl) {
+    /**
+     * One network: the domain its servers share, and where its feed and full list are.
+     * {@code channel} is whether the mod announces {@code serverlist:open} to it (see
+     * PartnerChannel); the API can turn that off for a network on its own.
+     */
+    public record Network(String id, String name, String domain, String feedUrl, String fullListUrl, String directoryUrl,
+                          boolean channel) {
         /** True for the domain itself and anything under it. */
         boolean owns(String host) {
             return host.equals(domain) || host.endsWith("." + domain);
@@ -43,9 +50,82 @@ public final class HostNetworks {
     public static final Network SWIFT = new Network("swift", "SwiftServers", "swiftservers.org",
             "https://auth.swiftservers.org/api/swift/v1/discover/servers?sort=players&per_page=100",
             "https://swiftservers.org/discover",
-            "https://panel.swiftservers.org/api/swift/v1/servers/online");
+            "https://panel.swiftservers.org/api/swift/v1/servers/online", true);
 
-    private static final List<Network> ALL = List.of(SWIFT);
+    /** The feed layouts this build can read; a network in any other is left alone. */
+    private static final java.util.Set<String> FORMATS = java.util.Set.of("swift");
+
+    /** The list is asked for again this often while the game runs. */
+    private static final long PARTNERS_TTL_MS = 10 * 60_000;
+    private static final java.nio.file.Path PARTNERS_FILE = net.fabricmc.loader.api.FabricLoader.getInstance()
+            .getGameDir().resolve("serverlist-cache").resolve("partners.json");
+
+    /** The networks in force: the API's last answer (kept on disk between runs), else the built-in one. */
+    private static volatile List<Network> all = loadSaved();
+    private static volatile long partnersAt;
+    private static final java.util.concurrent.atomic.AtomicBoolean PARTNERS_BUSY = new java.util.concurrent.atomic.AtomicBoolean();
+
+    private static List<Network> loadSaved() {
+        try {
+            if (java.nio.file.Files.isRegularFile(PARTNERS_FILE)) {
+                return parsePartners(java.nio.file.Files.readString(PARTNERS_FILE, StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) {
+            FeaturedClient.LOGGER.debug("Saved partner list not read: {}", e.toString());
+        }
+        return List.of(SWIFT);
+    }
+
+    /**
+     * Asks the API which networks are partners, at most every ten minutes, off-thread. The
+     * answer replaces the list whole, so a network the API no longer names stops being one;
+     * a failed request leaves the list as it was.
+     */
+    public static void refresh() {
+        long now = System.currentTimeMillis();
+        if (now - partnersAt < PARTNERS_TTL_MS || !PARTNERS_BUSY.compareAndSet(false, true)) {
+            return;
+        }
+        partnersAt = now;
+        CompletableFuture.runAsync(() -> {
+            try {
+                String body = getJson(ServerListApi.BASE + "/v1/featured/partners", null);
+                all = parsePartners(body);
+                java.nio.file.Files.createDirectories(PARTNERS_FILE.getParent());
+                java.nio.file.Files.writeString(PARTNERS_FILE, body, StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                FeaturedClient.LOGGER.debug("Partner list not fetched: {}", e.toString());
+            } finally {
+                PARTNERS_BUSY.set(false);
+            }
+        });
+    }
+
+    /** {"partners": [{id, name, domain, format, feed, fullList, channel}]}; throws on anything else. */
+    private static List<Network> parsePartners(String json) {
+        List<Network> out = new ArrayList<>();
+        for (JsonElement el : JsonParser.parseString(json).getAsJsonObject().getAsJsonArray("partners")) {
+            if (!el.isJsonObject()) {
+                continue;
+            }
+            JsonObject o = el.getAsJsonObject();
+            String id = str(o, "id");
+            String domain = str(o, "domain");
+            String feed = str(o, "feed");
+            String full = str(o, "fullList");
+            if (id == null || !id.matches("[a-z0-9]{2,24}") || domain == null || !domain.matches("[a-z0-9-]+(\\.[a-z0-9-]+)+")
+                    || feed == null || !feed.startsWith("https://") || !FORMATS.contains(str(o, "format"))) {
+                continue;
+            }
+            String name = str(o, "name");
+            out.add(new Network(id, name == null || name.isBlank() ? id : name, domain, feed,
+                    full != null && full.startsWith("https://") ? full : null,
+                    // The testing-only directory (see localKey) is not the API's to hand out.
+                    id.equals(SWIFT.id()) && domain.equals(SWIFT.domain()) ? SWIFT.directoryUrl() : null,
+                    !o.has("channel") || bool(o, "channel")));
+        }
+        return List.copyOf(out);
+    }
 
     /** The feed is re-read at most this often; the strip's counts are a minute stale at worst. */
     private static final long TTL_MS = 60_000;
@@ -121,7 +201,7 @@ public final class HostNetworks {
      */
     public static String joinCommandFor(TrackedServer s) {
         Network n = current();
-        if (n == null || forAddress(s.address()) != n) {
+        if (n == null || !n.equals(forAddress(s.address()))) {
             return null;
         }
         String template = JOIN_COMMANDS.get(n.id());
@@ -153,10 +233,12 @@ public final class HostNetworks {
         // Testing only (a development run): treat this host as the first network's, so the
         // partner channel can be tried against a local server.
         String test = FeaturedClient.devEnv("SERVERLIST_NETWORK_HOST");
-        if (test != null && test.equalsIgnoreCase(host)) {
-            return ALL.get(0);
+        refresh();
+        List<Network> list = all;
+        if (test != null && test.equalsIgnoreCase(host) && !list.isEmpty()) {
+            return list.get(0);
         }
-        for (Network n : ALL) {
+        for (Network n : list) {
             if (n.owns(host)) {
                 return n;
             }
@@ -326,7 +408,7 @@ public final class HostNetworks {
         for (JsonElement el : dir.getAsJsonArray("servers")) {
             JsonObject o = el.getAsJsonObject();
             String address = str(o, "join_address");
-            if (address == null || bool(o, "whitelist_enabled") || forAddress(address) != n) {
+            if (address == null || bool(o, "whitelist_enabled") || !n.equals(forAddress(address))) {
                 continue;
             }
             String host = hostOf(address);
@@ -419,7 +501,7 @@ public final class HostNetworks {
     private static TrackedServer swiftServer(Network n, JsonObject o) {
         String slug = str(o, "slug");
         String address = str(o, "address");
-        if (slug == null || address == null || forAddress(address) != n) {
+        if (slug == null || address == null || !n.equals(forAddress(address))) {
             return null;
         }
         String name = str(o, "name");

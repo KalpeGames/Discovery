@@ -2107,7 +2107,7 @@ public class FeaturedScreen extends Screen {
             rebuildWidgets(); // the header gains or loses the Discord button
         } else if (action.equals("host:web")) {
             HostNetworks.Network n = HostNetworks.current();
-            if (n != null) {
+            if (n != null && n.fullListUrl() != null) {
                 Telemetry.event("host_web", "network", n.id());
                 openLink(n.fullListUrl());
             }

@@ -45,5 +45,6 @@ public final class FeaturedClient implements ClientModInitializer {
         Updater.start();
         cc.serverlist.featured.api.Pacing.maybeRefresh();
         ServerListApi.warmAddressIndex();
+        cc.serverlist.featured.api.HostNetworks.refresh();
     }
 }
